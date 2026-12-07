@@ -1,0 +1,9 @@
+description = "Aggiorna versione in Cargo.toml, rigenera il .dmg macOS, committa, tagga e pubblica su Git e GitHub."
+prompt = """
+Esegui la procedura completa di rilascio del progetto definita in `.agents/skills/rilascio/SKILL.md`:
+1. Aggiorna la versione in `Cargo.toml` (usa `{{args}}` se specificato, altrimenti incrementa il numero di patch).
+2. Esegui `cargo test` e `./scripts/build_dmg.sh` per generare il nuovo installer `.dmg` in `dist/`.
+3. Aggiorna `STORICO_RICHIESTE.md` con il punto relativo alla nuova release.
+4. Esegui commit e tag `v<versione>` su Git.
+5. Fai push su GitHub (`https://github.com/arturotramontini/RUST-TEXTURE`, branch + tag) e crea/aggiorna la GitHub Release allegando il `.dmg`.
+"""
