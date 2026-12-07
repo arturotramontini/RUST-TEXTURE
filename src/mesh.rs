@@ -1,9 +1,12 @@
 use std::f32::consts::{PI, TAU};
 
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 
 use crate::state::{LaserTubeParams, MeshKind};
+
+pub const TURRET_MOUNT_LOW_Y: f32 = 1.65;
+pub const TURRET_MOUNT_HIGH_Y: f32 = 4.35;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -127,6 +130,10 @@ pub fn build_mesh(kind: MeshKind, segments: u32, laser_params: LaserTubeParams) 
         MeshKind::LaserTube => build_laser_tube(segs, laser_params),
         MeshKind::GasPipe => build_gas_pipe(segs, laser_params),
         MeshKind::Beam2m => build_beam_2m(),
+        MeshKind::TurretBase => build_turret_base(),
+        MeshKind::LaserCannon => build_laser_cannon(false),
+        MeshKind::LaserCannonRecoil => build_laser_cannon(true),
+        MeshKind::TurretAssembly => build_turret_assembly(),
         MeshKind::AlienFighter => build_alien_fighter(),
         MeshKind::AlienProbe => build_alien_probe(),
         MeshKind::AlienCruiser => build_alien_cruiser(),
@@ -355,6 +362,696 @@ fn push_mini_cyl_y(
         } else {
             indices.extend_from_slice(&[cb, vj, vi]);
         }
+    }
+}
+
+/// Sfera UV compatta usata come giunto sferico meccanico sul pivot dei cannoni.
+#[allow(clippy::too_many_arguments)]
+fn push_uv_sphere_part(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    center: Vec3,
+    radius: f32,
+    segments: u32,
+    rings: u32,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let base = verts.len() as u32;
+    let stride = segments + 1;
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+
+    for ri in 0..=rings {
+        let vf = ri as f32 / rings as f32;
+        let phi = (1.0 - vf) * PI;
+        let sp = phi.sin();
+        let cp = phi.cos();
+        let v = v0 + (1.0 - vf) * (v1 - v0);
+
+        for si in 0..=segments {
+            let uf = si as f32 / segments as f32;
+            let theta = uf * TAU;
+            let n = Vec3::new(sp * theta.sin(), cp, sp * theta.cos());
+            let pos = center + n * radius;
+            let u = u0 + uf * (u1 - u0);
+            push_vertex(verts, pos, n, [u, v], color, part_id);
+        }
+    }
+
+    for ri in 0..rings {
+        for si in 0..segments {
+            let a = base + ri * stride + si;
+            let b = a + 1;
+            let c = a + stride + 1;
+            let d = a + stride;
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+}
+
+/// Piccolo cilindro chiuso su entrambi i tappi lungo Y.
+#[allow(clippy::too_many_arguments)]
+fn push_mini_cyl_y_closed(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    cx: f32,
+    cz: f32,
+    y_bot: f32,
+    y_top: f32,
+    r_bot: f32,
+    r_top: f32,
+    sides: u32,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    push_mini_cyl_y(
+        verts, indices, cx, cz, y_bot, y_top, r_bot, r_top, sides, uv_min, uv_max, color, part_id,
+    );
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+    let top: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            Vec3::new(cx + r_top * a.cos(), y_top, cz + r_top * a.sin())
+        })
+        .collect();
+    let ct = push_vertex(
+        verts,
+        Vec3::new(cx, y_top, cz),
+        Vec3::Y,
+        [(u0 + u1) * 0.5, (v0 + v1) * 0.5],
+        color,
+        part_id,
+    );
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, top[i], Vec3::Y, [u0, v0], color, part_id);
+        let vj = push_vertex(verts, top[j], Vec3::Y, [u1, v0], color, part_id);
+        if (top[i] - Vec3::new(cx, y_top, cz))
+            .cross(top[j] - Vec3::new(cx, y_top, cz))
+            .y
+            > 0.0
+        {
+            indices.extend_from_slice(&[ct, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[ct, vj, vi]);
+        }
+    }
+}
+
+/// Costruisce l'oggetto 3D 'torretta' dedotto da `immagini/torretta-e-cannone/torretta.png`:
+/// - Base quadrata smussata (ottagonale) bicolore: zoccolo inferiore chiaro + corazza superiore blu-acciaio
+/// - Anello girevole centrale + colonna verticale ottagonale in metallo scuro
+/// - Colletto snodo con 2 ingranaggi/perni laterali (+/-X) e 2 pistoni idraulici (+/-Z)
+/// - 1 unita = 1 metro, appoggio a terra in y = 0, centro snodi a y = 1.24.
+fn build_turret_base() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let armor_col = [0.24, 0.34, 0.45, 1.0];
+    let plinth_col = [0.64, 0.72, 0.79, 1.0];
+    let mast_col = [0.27, 0.31, 0.36, 1.0];
+    let gear_col = [0.35, 0.40, 0.46, 1.0];
+
+    // Helper: perimetro quadrato a 4 angoli smussati sul piano XZ (8 punti CCW visti da +Y)
+    let make_base_ring = |y: f32, half: f32, cut: f32| -> [Vec3; 8] {
+        [
+            Vec3::new(half - cut, y, half),   // 0
+            Vec3::new(half, y, half - cut),   // 1
+            Vec3::new(half, y, -(half - cut)),// 2
+            Vec3::new(half - cut, y, -half),  // 3
+            Vec3::new(-(half - cut), y, -half),// 4
+            Vec3::new(-half, y, -(half - cut)),// 5
+            Vec3::new(-half, y, half - cut),  // 6
+            Vec3::new(-(half - cut), y, half),// 7
+        ]
+    };
+
+    let push_base_band = |verts: &mut Vec<TexturedVertex>,
+                          indices: &mut Vec<u32>,
+                          bot: &[Vec3; 8],
+                          top: &[Vec3; 8],
+                          uv_u: (f32, f32),
+                          uv_v: (f32, f32),
+                          col: [f32; 4],
+                          pid: u32| {
+        let y_mid = (bot[0].y + top[0].y) * 0.5;
+        let center = Vec3::new(0.0, y_mid, 0.0);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            let u0 = uv_u.0 + (i as f32 / 8.0) * (uv_u.1 - uv_u.0);
+            let u1 = uv_u.0 + ((i + 1) as f32 / 8.0) * (uv_u.1 - uv_u.0);
+            let mid = (bot[i] + bot[j] + top[i] + top[j]) * 0.25;
+            push_quad_outward(
+                verts, indices,
+                bot[i], bot[j], top[j], top[i],
+                [u0, uv_v.1], [u1, uv_v.1], [u1, uv_v.0], [u0, uv_v.0],
+                mid - center, col, pid,
+            );
+        }
+    };
+
+    // --- PARTE 2 (Basso-SX): ZOCCOLO INFERIORE GRIGIO-CELESTE CHIARO (y = 0.00..0.18, 2.48x2.48 m) ---
+    let r_ground = make_base_ring(0.00, 1.24, 0.32);
+    let r_plinth_top = make_base_ring(0.18, 1.24, 0.32);
+    push_base_band(&mut verts, &mut indices, &r_ground, &r_plinth_top, (0.04, 0.46), (0.54, 0.96), plinth_col, 2);
+
+    // Chiusura inferiore a terra (y = 0.0, normale -Y)
+    let bot_c = push_vertex(&mut verts, Vec3::ZERO, Vec3::NEG_Y, [0.25, 0.75], plinth_col, 2);
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        let vi = push_vertex(&mut verts, r_ground[i], Vec3::NEG_Y, [0.08, 0.92], plinth_col, 2);
+        let vj = push_vertex(&mut verts, r_ground[j], Vec3::NEG_Y, [0.42, 0.92], plinth_col, 2);
+        if (r_ground[i]).cross(r_ground[j]).y < 0.0 {
+            indices.extend_from_slice(&[bot_c, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[bot_c, vj, vi]);
+        }
+    }
+
+    // --- PARTE 0 (Alto-SX): CORAZZA SUPERIORE BLU-ACCIAIO CON SMUSSO E GRIGLIE (y = 0.18..0.56) ---
+    let r_armor_mid = make_base_ring(0.46, 1.21, 0.31);
+    let r_armor_top = make_base_ring(0.56, 1.06, 0.28);
+    push_base_band(&mut verts, &mut indices, &r_plinth_top, &r_armor_mid, (0.04, 0.46), (0.14, 0.46), armor_col, 0);
+    push_base_band(&mut verts, &mut indices, &r_armor_mid, &r_armor_top, (0.04, 0.46), (0.04, 0.18), armor_col, 0);
+
+    // Copertura superiore piatta della base (y = 0.56, normale +Y)
+    let top_c = push_vertex(&mut verts, Vec3::new(0.0, 0.56, 0.0), Vec3::Y, [0.25, 0.25], armor_col, 0);
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        let uvi = [0.25 + (r_armor_top[i].x / 1.15) * 0.20, 0.25 + (r_armor_top[i].z / 1.15) * 0.20];
+        let uvj = [0.25 + (r_armor_top[j].x / 1.15) * 0.20, 0.25 + (r_armor_top[j].z / 1.15) * 0.20];
+        let vi = push_vertex(&mut verts, r_armor_top[i], Vec3::Y, uvi, armor_col, 0);
+        let vj = push_vertex(&mut verts, r_armor_top[j], Vec3::Y, uvj, armor_col, 0);
+        if (r_armor_top[i] - Vec3::new(0.0, 0.56, 0.0))
+            .cross(r_armor_top[j] - Vec3::new(0.0, 0.56, 0.0))
+            .y
+            > 0.0
+        {
+            indices.extend_from_slice(&[top_c, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[top_c, vj, vi]);
+        }
+    }
+
+    // 4 griglie di ventilazione sporgenti sui 4 lati principali della corazza base
+    for (cx, cz, hx, hz) in [
+        (0.0_f32, 1.21_f32, 0.46_f32, 0.05_f32),
+        (0.0, -1.21, 0.46, 0.05),
+        (1.21, 0.0, 0.05, 0.46),
+        (-1.21, 0.0, 0.05, 0.46),
+    ] {
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(cx, 0.35, cz),
+            Vec3::new(hx, 0.12, hz),
+            [0.56, 0.56], [0.94, 0.94],
+            gear_col, 3,
+        );
+    }
+
+    // --- PARTE 1 (Alto-DX): ANELLO GIREVOLE + COLONNA VERTICALE ALTA OTTAGONALE ---
+    // Anello rotante circolare largo alla base della colonna
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, 0.56, 0.65, 0.68, 0.62, 12,
+        [0.54, 0.04], [0.96, 0.46], mast_col, 1,
+    );
+    // Zoccolo cilindrico inferiore della colonna (con spie luminose)
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, 0.65, 0.90, 0.36, 0.28, 8,
+        [0.54, 0.04], [0.96, 0.46], mast_col, 1,
+    );
+    // Colonna verticale alta ottagonale (y = 0.86..TURRET_MOUNT_HIGH_Y, r = 0.17 m):
+    // termina proprio in cima alla quota del cannone superiore per consentirgli l'alzo fino a +90 gradi!
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, 0.86, TURRET_MOUNT_HIGH_Y, 0.17, 0.17, 8,
+        [0.54, 0.04], [0.96, 0.46], mast_col, 1,
+    );
+
+    // --- PARTE 3 (Basso-DX): DUE COLLARI SNODO 360 GRADI (BASSO & IN CIMA) + PISTONI BASE ---
+    // Collare inferiore attorno alla colonna (slot basso, alzo limitato dalla colonna sopra)
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, TURRET_MOUNT_LOW_Y - 0.11, TURRET_MOUNT_LOW_Y + 0.11, 0.205, 0.205, 12,
+        [0.54, 0.54], [0.96, 0.96], gear_col, 3,
+    );
+    // Collare/sede superiore posto esattamente IN CIMA alla colonna (slot alto, libero fino a +90 gradi!)
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, TURRET_MOUNT_HIGH_Y - 0.14, TURRET_MOUNT_HIGH_Y + 0.02, 0.205, 0.19, 12,
+        [0.54, 0.54], [0.96, 0.96], gear_col, 3,
+    );
+
+    // Due pistoni idraulici compatti alla base della colonna (sotto la quota del cannone basso!)
+    for sign in [-1.0_f32, 1.0_f32] {
+        push_mini_cyl_y_closed(
+            &mut verts, &mut indices,
+            0.0, sign * 0.34, 0.65, 0.96, 0.056, 0.056, 6,
+            [0.54, 0.54], [0.96, 0.96], gear_col, 3,
+        );
+        push_mini_cyl_y_closed(
+            &mut verts, &mut indices,
+            0.0, sign * 0.34, 0.96, 1.16, 0.032, 0.032, 6,
+            [0.06, 0.56], [0.44, 0.94], plinth_col, 2,
+        );
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(0.0, 1.16, sign * 0.26),
+            Vec3::new(0.070, 0.058, 0.085),
+            [0.56, 0.56], [0.94, 0.94],
+            gear_col, 3,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Corazza Base (Alto-SX)".to_string(),
+                ui_color: [105, 165, 225],
+            },
+            PartInfo {
+                id: 1,
+                name: "Colonna Alta (Alto-DX)".to_string(),
+                ui_color: [155, 180, 210],
+            },
+            PartInfo {
+                id: 2,
+                name: "Zoccolo Chiaro (Basso-SX)".to_string(),
+                ui_color: [195, 225, 245],
+            },
+            PartInfo {
+                id: 3,
+                name: "Collari 360 & Pistoni (Basso-DX)".to_string(),
+                ui_color: [240, 190, 110],
+            },
+        ],
+    }
+}
+
+/// Costruisce l'oggetto 3D 'cannone' dedotto da `immagini/torretta-e-cannone/cannone.png`:
+/// - `recoil_with_flame = false` -> `cannone`: canna piena (z = +2.06), SENZA fiamma
+/// - `recoil_with_flame = true`  -> `cannone_rinculo`: stessa culatta fissa, canna arretrata di 0.32 m
+///   (z = +1.74) per simulare il rinculo + vampa/fiamma laser rosso-arancio-bianco!
+/// - Orientamento: 1 unita = 1 metro, pivot in (0, 0, 0), direzione sparo +Z, alto +Y.
+fn build_laser_cannon(recoil_with_flame: bool) -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let armor_col = [0.24, 0.35, 0.47, 1.0];
+    let light_col = [0.68, 0.76, 0.83, 1.0];
+    let muzzle_col = [0.42, 0.46, 0.52, 1.0];
+    let flame_col = [1.00, 0.45, 0.14, 1.0];
+
+    let recoil_shift = if recoil_with_flame { 0.32_f32 } else { 0.0_f32 };
+
+    // Sezione ottagonale smussata per la culatta e la canna (8 punti CCW visti da +Z)
+    let make_oct = |z: f32, wx: f32, hy: f32, bx: f32, by: f32| -> [Vec3; 8] {
+        [
+            Vec3::new(wx - bx, hy, z),
+            Vec3::new(-(wx - bx), hy, z),
+            Vec3::new(-wx, hy - by, z),
+            Vec3::new(-wx, -(hy - by), z),
+            Vec3::new(-(wx - bx), -hy, z),
+            Vec3::new(wx - bx, -hy, z),
+            Vec3::new(wx, -(hy - by), z),
+            Vec3::new(wx, hy - by, z),
+        ]
+    };
+
+    let push_oct_loft = |verts: &mut Vec<TexturedVertex>,
+                         indices: &mut Vec<u32>,
+                         sections: &[[Vec3; 8]],
+                         v_stops: &[f32],
+                         u_range: (f32, f32),
+                         col: [f32; 4],
+                         pid: u32| {
+        for si in 0..(sections.len() - 1) {
+            let rear = sections[si];
+            let front = sections[si + 1];
+            let z_mid = (rear[0].z + front[0].z) * 0.5;
+            let axis = Vec3::new(0.0, 0.0, z_mid);
+            for ei in 0..8 {
+                let ej = (ei + 1) % 8;
+                let u0 = u_range.0 + (ei as f32 / 8.0) * (u_range.1 - u_range.0);
+                let u1 = u_range.0 + ((ei + 1) as f32 / 8.0) * (u_range.1 - u_range.0);
+                let mid = (rear[ei] + rear[ej] + front[ei] + front[ej]) * 0.25;
+                push_quad_outward(
+                    verts, indices,
+                    rear[ei], rear[ej], front[ej], front[ei],
+                    [u0, v_stops[si]], [u1, v_stops[si]], [u1, v_stops[si + 1]], [u0, v_stops[si + 1]],
+                    mid - axis, col, pid,
+                );
+            }
+        }
+    };
+
+    // --- PARTE 0 (Alto-SX): CULATTA APERTA A FORCELLA SUL RETRO + CORPO + CANNA BLU-ACCIAIO ---
+    // Culatta posteriore APERTA al centro (corridoio libero |x| < 0.21 sul retro -Z e sotto -Y):
+    // permette al cannone superiore in cima alla colonna (r = 0.17 m) di alzarsi fino a +90 gradi in verticale
+    // facendo passare la colonna liberamente dentro la forcella posteriore senza compenetrazioni!
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Guancia laterale corazzata blu-acciaio (sinistra e destra, |x| in 0.21..0.34, z in -0.66..+0.34)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.275, 0.02, -0.16),
+            Vec3::new(0.065, 0.24, 0.50),
+            [0.04, 0.12], [0.46, 0.46],
+            armor_col, 0,
+        );
+        // Contro-flangia posteriore chiara all'estremita di ciascuna guancia (lascia il centro aperto!)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.275, 0.02, -0.70),
+            Vec3::new(0.055, 0.20, 0.04),
+            [0.56, 0.08], [0.94, 0.42],
+            light_col, 1,
+        );
+        // Bordo inferiore chiaro sotto ciascuna guancia (stile bicolore di cannone.png, canale centrale aperto)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.275, -0.25, -0.10),
+            Vec3::new(0.055, 0.045, 0.44),
+            [0.56, 0.08], [0.94, 0.42],
+            light_col, 1,
+        );
+        // Modulo laterale esterno sulla guancia della culatta
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.35, 0.02, -0.34),
+            Vec3::new(0.025, 0.12, 0.16),
+            [0.56, 0.08], [0.94, 0.42],
+            light_col, 1,
+        );
+    }
+
+    // Ponte dorsale superiore che unisce le due guance (+Y >= 0.22: a +90 gradi resta dietro la colonna!)
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.265, -0.14),
+        Vec3::new(0.32, 0.045, 0.48),
+        [0.06, 0.10], [0.44, 0.44],
+        armor_col, 0,
+    );
+    // Vano cavi superiore sul ponte della culatta
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.315, -0.24),
+        Vec3::new(0.18, 0.02, 0.28),
+        [0.56, 0.16], [0.94, 0.36],
+        light_col, 1,
+    );
+
+    // Blocco anteriore chiuso davanti alla sfera (z = +0.28..+0.64: a +90 gradi sale sopra la colonna!)
+    let front_breech_secs: [[Vec3; 8]; 2] = [
+        make_oct(0.28, 0.25, 0.24, 0.07, 0.07),
+        make_oct(0.64, 0.16, 0.17, 0.05, 0.05),
+    ];
+    push_oct_loft(&mut verts, &mut indices, &front_breech_secs, &[0.24, 0.12], (0.04, 0.46), armor_col, 0);
+    // Paratia posteriore del blocco anteriore (z = 0.28, guarda verso la sfera / -Z)
+    let fb_c = push_vertex(&mut verts, Vec3::new(0.0, 0.0, 0.28), Vec3::NEG_Z, [0.25, 0.25], armor_col, 0);
+    for ei in 0..8 {
+        let ej = (ei + 1) % 8;
+        let vi = push_vertex(&mut verts, front_breech_secs[0][ei], Vec3::NEG_Z, [0.08, 0.42], armor_col, 0);
+        let vj = push_vertex(&mut verts, front_breech_secs[0][ej], Vec3::NEG_Z, [0.42, 0.42], armor_col, 0);
+        indices.extend_from_slice(&[fb_c, vj, vi]);
+    }
+
+    // Canna ottagonale mobile (arretra di recoil_shift quando spara!)
+    let barrel_end = 1.72 - recoil_shift;
+    let barrel_secs: [[Vec3; 8]; 2] = [
+        make_oct(0.58, 0.125, 0.135, 0.042, 0.042),
+        make_oct(barrel_end, 0.118, 0.128, 0.040, 0.040),
+    ];
+    push_oct_loft(&mut verts, &mut indices, &barrel_secs, &[0.24, 0.04], (0.04, 0.46), armor_col, 0);
+
+    // --- PARTE 1 (Alto-DX): CARENA ANTERIORE CHIARA, SLITTA SUPERIORE & CONDOTTI ---
+    // Carena ventrale affusolata sotto la parte anteriore della canna (tutta a z >= 0.34, libera dalla colonna!)
+    let under_fin = [
+        Vec3::new(0.0, -0.14, 0.34),
+        Vec3::new(0.0, -0.24, 0.38),
+        Vec3::new(0.0, -0.20, 0.96 - recoil_shift * 0.4),
+        Vec3::new(0.0, -0.11, 1.12 - recoil_shift * 0.4),
+    ];
+    push_solid_slab(
+        &mut verts, &mut indices,
+        under_fin, Vec3::new(0.08, 0.0, 0.0),
+        [0.56, 0.08], [0.94, 0.42],
+        light_col, 1,
+    );
+
+    // Slitta dorsale chiara inclinata sopra il raccordo canna
+    let top_rail = [
+        Vec3::new(0.0, 0.24, 0.28),
+        Vec3::new(0.0, 0.18, 0.28),
+        Vec3::new(0.0, 0.12, 0.94 - recoil_shift * 0.35),
+        Vec3::new(0.0, 0.19, 0.80 - recoil_shift * 0.35),
+    ];
+    push_solid_slab(
+        &mut verts, &mut indices,
+        top_rail, Vec3::new(0.085, 0.0, 0.0),
+        [0.56, 0.08], [0.94, 0.42],
+        light_col, 1,
+    );
+
+    // --- PARTE 2 (Basso-SX): SFERA DI GIUNTURA SUL PIVOT (0,0,0) + MANICOTTO VOLATA ---
+    // Giunto sferico meccanico (r = 0.29 m) centrato sul pivot (0,0,0) dentro la forcella aperta:
+    // abbraccia la colonna (r = 0.17 m) permettendo rotazione 360 gradi e alzo verticale a +90 gradi!
+    push_uv_sphere_part(
+        &mut verts,
+        &mut indices,
+        Vec3::ZERO,
+        0.29,
+        14,
+        9,
+        [0.04, 0.54],
+        [0.46, 0.96],
+        muzzle_col,
+        2,
+    );
+    // Anello equatoriale di collegamento tra la sfera e le due guance
+    push_mini_cyl_z(
+        &mut verts,
+        &mut indices,
+        0.0,
+        0.0,
+        -0.05,
+        0.05,
+        0.305,
+        0.305,
+        12,
+        [0.06, 0.56],
+        [0.44, 0.94],
+        muzzle_col,
+        2,
+    );
+
+    let muzzle_z = 2.06 - recoil_shift;
+    let muzzle_secs: [[Vec3; 8]; 3] = [
+        make_oct(barrel_end - 0.02, 0.145, 0.155, 0.050, 0.050),
+        make_oct(muzzle_z - 0.04, 0.145, 0.155, 0.050, 0.050),
+        make_oct(muzzle_z, 0.125, 0.135, 0.042, 0.042),
+    ];
+    push_oct_loft(&mut verts, &mut indices, &muzzle_secs, &[0.96, 0.62, 0.54], (0.04, 0.46), muzzle_col, 2);
+
+    // Chiusura bocca anteriore (+Z)
+    let bore_uv_c = if recoil_with_flame { [0.75, 0.75] } else { [0.25, 0.75] };
+    let bore_col = if recoil_with_flame { flame_col } else { muzzle_col };
+    let bore_pid = if recoil_with_flame { 3 } else { 2 };
+    let mc = push_vertex(&mut verts, Vec3::new(0.0, 0.0, muzzle_z), Vec3::Z, bore_uv_c, bore_col, bore_pid);
+    for ei in 0..8 {
+        let ej = (ei + 1) % 8;
+        let uv_e = if recoil_with_flame { [0.60, 0.90] } else { [0.10, 0.90] };
+        let vi = push_vertex(&mut verts, muzzle_secs[2][ei], Vec3::Z, uv_e, bore_col, bore_pid);
+        let vj = push_vertex(&mut verts, muzzle_secs[2][ej], Vec3::Z, uv_e, bore_col, bore_pid);
+        indices.extend_from_slice(&[mc, vi, vj]);
+    }
+
+    // --- PARTE 3 (Basso-DX): FIAMMA / VAMPA LASER INCANDESCENTE (solo nella variante rinculo!) ---
+    if recoil_with_flame {
+        let fz0 = muzzle_z - 0.02;
+        // 1. Nucleo bulboso bianco-giallo-arancio appena fuori dalla bocca
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            0.0, 0.0, fz0, fz0 + 0.22, 0.085, 0.135, 8,
+            [0.54, 0.54], [0.96, 0.74], flame_col, 3,
+        );
+        // 2. Dardo / cono laser affusolato che si estende verso +Z
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            0.0, 0.0, fz0 + 0.18, fz0 + 1.18, 0.125, 0.012, 8,
+            [0.54, 0.62], [0.96, 0.96], flame_col, 3,
+        );
+        // 3. Quattro lingue/alette di vampa incrociate attorno alla bocca (effetto flash 3D)
+        for angle_deg in [0.0_f32, 45.0, 90.0, 135.0] {
+            let a = angle_deg.to_radians();
+            let dir = Vec3::new(a.cos(), a.sin(), 0.0);
+            let perp = Vec3::new(-a.sin(), a.cos(), 0.0) * 0.014;
+            let flare_quad = [
+                dir * 0.02 + Vec3::new(0.0, 0.0, fz0 + 0.02),
+                dir * 0.25 + Vec3::new(0.0, 0.0, fz0 + 0.16),
+                dir * 0.14 + Vec3::new(0.0, 0.0, fz0 + 0.46),
+                dir * 0.02 + Vec3::new(0.0, 0.0, fz0 + 0.54),
+            ];
+            push_solid_slab(
+                &mut verts, &mut indices,
+                flare_quad, perp,
+                [0.56, 0.56], [0.94, 0.94],
+                flame_col, 3,
+            );
+            // Ala opposta simmetrica (-dir)
+            let flare_opp = [
+                -dir * 0.02 + Vec3::new(0.0, 0.0, fz0 + 0.02),
+                -dir * 0.25 + Vec3::new(0.0, 0.0, fz0 + 0.16),
+                -dir * 0.14 + Vec3::new(0.0, 0.0, fz0 + 0.46),
+                -dir * 0.02 + Vec3::new(0.0, 0.0, fz0 + 0.54),
+            ];
+            push_solid_slab(
+                &mut verts, &mut indices,
+                flare_opp, perp,
+                [0.56, 0.56], [0.94, 0.94],
+                flame_col, 3,
+            );
+        }
+    }
+
+    let mut parts = vec![
+        PartInfo {
+            id: 0,
+            name: "Culatta & Canna (Alto-SX)".to_string(),
+            ui_color: [105, 165, 225],
+        },
+        PartInfo {
+            id: 1,
+            name: "Slitta & Cavi (Alto-DX)".to_string(),
+            ui_color: [195, 225, 245],
+        },
+        PartInfo {
+            id: 2,
+            name: "Sfera Snodo & Volata (Basso-SX)".to_string(),
+            ui_color: [165, 180, 200],
+        },
+    ];
+    if recoil_with_flame {
+        parts.push(PartInfo {
+            id: 3,
+            name: "Fiamma Laser (Basso-DX)".to_string(),
+            ui_color: [255, 130, 60],
+        });
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts,
+    }
+}
+
+/// Appende una mesh trasformata (traslazione + rotazione) dentro i buffer di destinazione.
+fn append_transformed_mesh(
+    dst_verts: &mut Vec<TexturedVertex>,
+    dst_indices: &mut Vec<u32>,
+    src: &MeshData,
+    xform: Mat4,
+    remap_turret_uv: bool,
+) {
+    let base = dst_verts.len() as u32;
+    for v in &src.vertices {
+        let p = xform.transform_point3(Vec3::from(v.position));
+        let n = xform
+            .transform_vector3(Vec3::from(v.normal))
+            .normalize_or_zero();
+        let (uv, part_id) = if remap_turret_uv {
+            // Rimappa i quadranti di `turret_base_atlas` nei quadranti equivalenti di `laser_cannon_atlas`:
+            // 0 (Corazza blu Alto-SX) -> 0 (Alto-SX)
+            // 2 (Zoccolo chiaro Basso-SX) -> 1 (Alto-DX grigio chiaro)
+            // 1, 3 (Colonna & collari metallo) -> 2 (Basso-SX acciaio grigio)
+            match v.part_id {
+                0 => (v.uv, 0),
+                2 => ([v.uv[0] + 0.50, v.uv[1] - 0.50], 1),
+                1 => ([v.uv[0] - 0.50, v.uv[1] + 0.50], 2),
+                _ => ([v.uv[0] - 0.50, v.uv[1]], 2),
+            }
+        } else {
+            (v.uv, v.part_id)
+        };
+        dst_verts.push(TexturedVertex {
+            position: p.to_array(),
+            normal: if n.length_squared() > 0.0001 {
+                n.to_array()
+            } else {
+                [0.0, 1.0, 0.0]
+            },
+            uv,
+            color: v.color,
+            part_id,
+            _pad: [0; 3],
+        });
+    }
+    for &idx in &src.indices {
+        dst_indices.push(base + idx);
+    }
+}
+
+/// Anteprima combinata della torretta alta con 2 cannoni montati alle due quote (`1.60 m` e `3.85 m`)
+/// tramite le loro sfere di giuntura, orientati a yaw/pitch indipendenti (uno a riposo, uno in rinculo + fiamma).
+fn build_turret_assembly() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let turret = build_turret_base();
+    let cannon_idle = build_laser_cannon(false);
+    let cannon_firing = build_laser_cannon(true);
+
+    // 1. Torretta a terra in (0, 0, 0)
+    append_transformed_mesh(&mut verts, &mut indices, &turret, Mat4::IDENTITY, true);
+
+    // 2. Cannone inferiore (slot basso y = 1.65 m): alzo moderato (limitato dalla colonna sopra), senza fiamma
+    let low_xf = Mat4::from_translation(Vec3::new(0.0, TURRET_MOUNT_LOW_Y, 0.0))
+        * Mat4::from_rotation_y(-0.55)
+        * Mat4::from_rotation_x(-0.48);
+    append_transformed_mesh(&mut verts, &mut indices, &cannon_idle, low_xf, false);
+
+    // 3. Cannone superiore IN CIMA alla colonna (y = 4.35 m): alzato quasi in verticale (+82 gradi!)
+    //    per mostrare la colonna che entra pulita dentro la culatta posteriore aperta a forcella!
+    let high_xf = Mat4::from_translation(Vec3::new(0.0, TURRET_MOUNT_HIGH_Y, 0.0))
+        * Mat4::from_rotation_y(0.75)
+        * Mat4::from_rotation_x(-1.43);
+    append_transformed_mesh(&mut verts, &mut indices, &cannon_firing, high_xf, false);
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Corazza & Canne (Alto-SX)".to_string(),
+                ui_color: [105, 165, 225],
+            },
+            PartInfo {
+                id: 1,
+                name: "Zoccolo & Slitte (Alto-DX)".to_string(),
+                ui_color: [195, 225, 245],
+            },
+            PartInfo {
+                id: 2,
+                name: "Colonna, Sfere & Volate (Basso-SX)".to_string(),
+                ui_color: [165, 180, 200],
+            },
+            PartInfo {
+                id: 3,
+                name: "Fiamma Laser (Basso-DX)".to_string(),
+                ui_color: [255, 130, 60],
+            },
+        ],
     }
 }
 

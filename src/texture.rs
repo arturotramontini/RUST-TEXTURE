@@ -168,6 +168,8 @@ pub fn generate_preset_image(preset: TexturePreset) -> RgbaImage {
         TexturePreset::LaserTubeAtlas => generate_laser_tube_atlas(512),
         TexturePreset::GasPipeAtlas => generate_gas_pipe_atlas(512),
         TexturePreset::Beam2mAtlas => generate_beam_2m_atlas(512),
+        TexturePreset::TurretBaseAtlas => generate_turret_base_atlas(512),
+        TexturePreset::LaserCannonAtlas => generate_laser_cannon_atlas(512),
         TexturePreset::AlienFighterAtlas => generate_alien_fighter_atlas(512),
         TexturePreset::AlienProbeAtlas => generate_alien_probe_atlas(512),
         TexturePreset::AlienCruiserAtlas => generate_alien_cruiser_atlas(512),
@@ -200,6 +202,212 @@ pub fn generate_preset_image(preset: TexturePreset) -> RgbaImage {
 //
 //blk
 //--------------------------------------
+/// Genera `turret_base_atlas.png` (512x512) ispirato a `immagini/torretta-e-cannone/torretta.png`:
+/// - Alto-SX: Corazza superiore blu-acciaio industriale con pannelli, cavi rosso-rame, usura e LED rosso/ambra
+/// - Alto-DX: Colonna verticale e anello girevole in acciaio antracite spazzolato con spie base
+/// - Basso-SX: Zoccolo inferiore grigio-celeste ghiaccio con pannelli di ispezione e bulloni
+/// - Basso-DX: Griglie di ventilazione, ingranaggi laterali e foderi dei pistoni idraulici
+fn generate_turret_base_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let grain = (value_noise(u * 86.0, v * 86.0) - 0.5) * 0.04;
+            let wear = value_noise(u * 24.0, v * 24.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CORAZZA BLU-ACCIAIO BASE TORRETTA ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.22, 0.33, 0.44], [0.31, 0.43, 0.56], 1.0 - lv * 0.55);
+
+                let px = (lu * 4.0).fract();
+                let py = (lv * 4.0).fract();
+                if px < 0.032 || py < 0.032 {
+                    col = [0.09, 0.12, 0.16];
+                } else if (px < 0.055 || py < 0.055) && wear > 0.58 {
+                    col = lerp3(col, [0.72, 0.80, 0.88], 0.45);
+                }
+
+                // Fascio cavi scuri/rossi al centro-alto del pannello
+                if lv > 0.16 && lv < 0.30 && px > 0.36 && px < 0.64 {
+                    let wire = ((px * 26.0).sin() * 0.5 + 0.5) > 0.45;
+                    col = if wire { [0.46, 0.16, 0.14] } else { [0.12, 0.14, 0.18] };
+                }
+
+                // Piccoli LED rossi e barra ambra come nella foto
+                if (lv - 0.68).abs() < 0.025 && (px - 0.16).abs() < 0.032 {
+                    col = [0.98, 0.22, 0.16];
+                } else if (lv - 0.78).abs() < 0.028 && px > 0.42 && px < 0.72 {
+                    col = [1.00, 0.68, 0.18];
+                }
+
+                [col[0] + grain, col[1] + grain, col[2] + grain]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: COLONNA VERTICALE ACCIAIO SCURO SPAZZOLATO ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 78.0, lv * 12.0) - 0.5) * 0.05;
+                let mut col = lerp3([0.24, 0.28, 0.34], [0.38, 0.43, 0.49], (lu * 2.0 - 1.0).abs());
+
+                let seam_u = (lu * 4.0).fract();
+                if seam_u < 0.03 || (lv - 0.50).abs() < 0.015 || (lv - 0.82).abs() < 0.015 {
+                    col = [0.09, 0.11, 0.15];
+                }
+                // Spie rossa e ambra alla base della colonna
+                if lv > 0.86 && lv < 0.92 {
+                    if (lu - 0.42).abs() < 0.03 {
+                        col = [0.98, 0.20, 0.14];
+                    } else if (lu - 0.56).abs() < 0.035 {
+                        col = [1.00, 0.74, 0.22];
+                    }
+                }
+                [col[0] + brush, col[1] + brush, col[2] + brush]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: ZOCCOLO INFERIORE GRIGIO-CELESTE CHIARO ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.66, 0.75, 0.82], [0.54, 0.63, 0.71], lv * 0.7);
+
+                let px = (lu * 4.0).fract();
+                let py = (lv * 2.0).fract();
+                if px < 0.03 || py < 0.03 {
+                    col = [0.22, 0.28, 0.34];
+                }
+                // Piccoli sportelli/bulloni sullo zoccolo chiaro
+                if px > 0.38 && px < 0.62 && lv > 0.40 && lv < 0.78 {
+                    col = lerp3(col, [0.40, 0.48, 0.56], 0.55);
+                }
+                [col[0] + grain, col[1] + grain, col[2] + grain]
+            } else {
+                // --- BASSO-DX: GRIGLIE VENTILAZIONE, INGRANAGGI & PISTONI ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                // Lamelle griglia / denti ingranaggio
+                let slat = (lv * 14.0).fract();
+                let col = if lu < 0.08 || lu > 0.92 || lv < 0.08 || lv > 0.92 {
+                    [0.34, 0.40, 0.47]
+                } else if slat < 0.45 {
+                    [0.09, 0.11, 0.14]
+                } else {
+                    [0.30, 0.35, 0.41]
+                };
+                [col[0] + grain * 0.7, col[1] + grain * 0.7, col[2] + grain * 0.7]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `laser_cannon_atlas.png` (512x512) ispirato a `immagini/torretta-e-cannone/cannone.png`:
+/// - Alto-SX: Culatta e canna blu-acciaio industriale con pannelli, cavi e spie rosse/ambra
+/// - Alto-DX: Tappo retro, slitta dorsale, chiglia chiara grigio-celeste e condotti rame/scuri
+/// - Basso-SX: Manicotto terminale volata in acciaio grigio spazzolato con tacca di mira rossa
+/// - Basso-DX: Fiamma laser incandescente (bianco-oro al nucleo -> arancio vivo -> rosso fuoco)
+fn generate_laser_cannon_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let grain = (value_noise(u * 88.0, v * 88.0) - 0.5) * 0.04;
+            let wear = value_noise(u * 26.0, v * 26.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CULATTA & CANNA BLU-ACCIAIO ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.23, 0.34, 0.46], [0.33, 0.45, 0.58], 1.0 - lv * 0.5);
+
+                let px = (lu * 4.0).fract();
+                let py = (lv * 5.0).fract();
+                if px < 0.03 || py < 0.03 {
+                    col = [0.08, 0.11, 0.16];
+                } else if (px < 0.055 || py < 0.055) && wear > 0.56 {
+                    col = lerp3(col, [0.74, 0.82, 0.90], 0.45);
+                }
+
+                // Piccoli LED rossi e ambra sulla culatta
+                if lv > 0.55 && lv < 0.85 {
+                    if (px - 0.14).abs() < 0.03 && (py - 0.25).abs() < 0.04 {
+                        col = [0.98, 0.22, 0.16];
+                    } else if (px - 0.82).abs() < 0.04 && (py - 0.65).abs() < 0.04 {
+                        col = [1.00, 0.68, 0.18];
+                    }
+                }
+                [col[0] + grain, col[1] + grain, col[2] + grain]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: SLITTA CHIARA, CHIGLIA & CAVI RAME ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.66, 0.75, 0.83], [0.50, 0.59, 0.68], lv * 0.65);
+
+                let sx = (lu * 4.0).fract();
+                let sy = (lv * 4.0).fract();
+                if sx < 0.03 || sy < 0.03 {
+                    col = [0.18, 0.23, 0.29];
+                }
+                // Fascia centrale scura con cavi rame/acciaio
+                if lv > 0.36 && lv < 0.64 && lu > 0.12 && lu < 0.88 {
+                    let stripe = (lv * 28.0).sin() * 0.5 + 0.5;
+                    if stripe > 0.65 {
+                        col = [0.62, 0.32, 0.18]; // cavo rame/arancio
+                    } else if stripe > 0.35 {
+                        col = [0.42, 0.46, 0.52]; // cavo acciaio
+                    } else {
+                        col = [0.10, 0.12, 0.16]; // fondo cavo
+                    }
+                }
+                [col[0] + grain, col[1] + grain, col[2] + grain]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: MANICOTTO VOLATA GRIGIO-ACCIAIO ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 64.0, lv * 14.0) - 0.5) * 0.05;
+                let mut col = lerp3([0.36, 0.40, 0.46], [0.52, 0.56, 0.62], 1.0 - lv * 0.6);
+
+                let seam_u = (lu * 4.0).fract();
+                if seam_u < 0.03 || (lv - 0.25).abs() < 0.02 || (lv - 0.72).abs() < 0.02 {
+                    col = [0.11, 0.13, 0.17];
+                }
+                // Piccola tacca/spia rosso scuro sopra il manicotto
+                if lv > 0.30 && lv < 0.46 && (lu - 0.50).abs() < 0.06 {
+                    col = [0.76, 0.22, 0.16];
+                }
+                [col[0] + brush, col[1] + brush, col[2] + brush]
+            } else {
+                // --- BASSO-DX: FIAMMA LASER INCANDESCENTE (BIANCO -> GIALLO -> ARANCIO -> ROSSO) ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let flicker = (value_noise(lu * 24.0, lv * 18.0) - 0.5) * 0.14;
+                // lv=0 vicino alla bocca (bianco/giallo rovente), lv=1 verso la punta (arancio/rosso fuoco)
+                let t = (lv + flicker).clamp(0.0, 1.0);
+                let radial = ((lu - 0.5).abs() * 1.4).clamp(0.0, 1.0);
+                let heat = (t * 0.78 + radial * 0.28).clamp(0.0, 1.0);
+                if heat < 0.28 {
+                    lerp3([1.00, 1.00, 0.94], [1.00, 0.88, 0.42], heat / 0.28)
+                } else if heat < 0.62 {
+                    lerp3([1.00, 0.88, 0.42], [1.00, 0.42, 0.08], (heat - 0.28) / 0.34)
+                } else {
+                    lerp3([1.00, 0.42, 0.08], [0.85, 0.10, 0.04], (heat - 0.62) / 0.38)
+                }
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
 /// Genera `alien_fighter_atlas.png` (512x512) ispirato a `immagini/caccia/caccia-alieno.jpg`:
 /// - Alto-SX: Corazza verde oliva militare con linee di pannello, usura leggera e spie ambra
 /// - Alto-DX: Piastra frontale scura del muso con cluster di sensori rosso/ambra luminosi

@@ -6,7 +6,9 @@ use glam::Vec3;
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-use crate::mesh::{build_mesh, MeshData, PartInfo, TexturedVertex};
+use crate::mesh::{
+    build_mesh, MeshData, PartInfo, TexturedVertex, TURRET_MOUNT_HIGH_Y, TURRET_MOUNT_LOW_Y,
+};
 use crate::state::{
     objects_dir, FilterMode, LaserTubeParams, MappingMode, MeshKind, TexturePreset, WrapMode,
     APP_VERSION,
@@ -40,6 +42,8 @@ pub struct ObjectAnchorsMeta {
     pub muzzle: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aim_dir: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mounts: Option<Vec<[f32; 3]>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,31 +338,58 @@ pub fn export_object_package_to(
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, req.laser_params.length.clamp(0.5, 4.0)]),
             aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
         },
         MeshKind::Beam2m => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, 2.0]),
             aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
+        MeshKind::TurretBase | MeshKind::TurretAssembly => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, TURRET_MOUNT_HIGH_Y, 0.0]),
+            aim_dir: Some([0.0, 1.0, 0.0]),
+            mounts: Some(vec![
+                [0.0, TURRET_MOUNT_LOW_Y, 0.0],
+                [0.0, TURRET_MOUNT_HIGH_Y, 0.0],
+            ]),
+        },
+        MeshKind::LaserCannon => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.0, 2.06]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
+        MeshKind::LaserCannonRecoil => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.0, 1.74]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
         },
         MeshKind::AlienFighter => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.02, 1.04]),
             aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
         },
         MeshKind::AlienProbe => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.02, 0.96]),
             aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
         },
         MeshKind::AlienCruiser => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, 2.08]),
             aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
         },
         _ => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: None,
             aim_dir: None,
+            mounts: None,
         },
     };
 
@@ -508,6 +539,30 @@ pub fn ensure_default_laser_tube_object() -> Result<PathBuf, String> {
         "corazzato_alieno",
         MeshKind::AlienCruiser,
         TexturePreset::AlienCruiserAtlas,
+        8,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "torretta",
+        MeshKind::TurretBase,
+        TexturePreset::TurretBaseAtlas,
+        8,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "cannone",
+        MeshKind::LaserCannon,
+        TexturePreset::LaserCannonAtlas,
+        8,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "cannone_rinculo",
+        MeshKind::LaserCannonRecoil,
+        TexturePreset::LaserCannonAtlas,
         8,
         LaserTubeParams::default(),
     )?;

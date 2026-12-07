@@ -17,6 +17,10 @@ pub enum MeshKind {
     LaserTube,
     GasPipe,
     Beam2m,
+    TurretBase,
+    LaserCannon,
+    LaserCannonRecoil,
+    TurretAssembly,
     AlienFighter,
     AlienProbe,
     AlienCruiser,
@@ -28,10 +32,14 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [MeshKind; 11] = [
+    pub const ALL: [MeshKind; 15] = [
         MeshKind::LaserTube,
         MeshKind::GasPipe,
         MeshKind::Beam2m,
+        MeshKind::TurretBase,
+        MeshKind::LaserCannon,
+        MeshKind::LaserCannonRecoil,
+        MeshKind::TurretAssembly,
         MeshKind::AlienFighter,
         MeshKind::AlienProbe,
         MeshKind::AlienCruiser,
@@ -67,6 +75,10 @@ impl MeshKind {
             MeshKind::LaserTube => "Tubo spara laser (default minimal)",
             MeshKind::GasPipe => "Tubo del gas (ultra-semplice 1 cilindro)",
             MeshKind::Beam2m => "Parallelepipedo 2x0.3x0.1 m (6 colori)",
+            MeshKind::TurretBase => "Torretta (base + colonna alta)",
+            MeshKind::LaserCannon => "Cannone Laser (sfera snodo, no fiamma)",
+            MeshKind::LaserCannonRecoil => "Cannone Laser (sfera snodo + rinculo/fiamma)",
+            MeshKind::TurretAssembly => "Torretta + 2 Cannoni (anteprima combinata)",
             MeshKind::AlienFighter => "Caccia Alieno (stilizzato simmetrico)",
             MeshKind::AlienProbe => "Sonda Aliena (stilizzata simmetrica)",
             MeshKind::AlienCruiser => "Corazzato Alieno (stilizzato simmetrico)",
@@ -83,6 +95,10 @@ impl MeshKind {
             MeshKind::LaserTube => "tubo_spara_laser",
             MeshKind::GasPipe => "tubo_gas_semplice",
             MeshKind::Beam2m => "parallelepipedo_2m",
+            MeshKind::TurretBase => "torretta",
+            MeshKind::LaserCannon => "cannone",
+            MeshKind::LaserCannonRecoil => "cannone_rinculo",
+            MeshKind::TurretAssembly => "torretta_combinata",
             MeshKind::AlienFighter => "caccia_alieno",
             MeshKind::AlienProbe => "sonda_aliena",
             MeshKind::AlienCruiser => "corazzato_alieno",
@@ -169,6 +185,10 @@ impl MeshKind {
             MeshKind::LaserTube => TexturePreset::LaserTubeAtlas,
             MeshKind::GasPipe => TexturePreset::GasPipeAtlas,
             MeshKind::Beam2m => TexturePreset::Beam2mAtlas,
+            MeshKind::TurretBase => TexturePreset::TurretBaseAtlas,
+            MeshKind::LaserCannon
+            | MeshKind::LaserCannonRecoil
+            | MeshKind::TurretAssembly => TexturePreset::LaserCannonAtlas,
             MeshKind::AlienFighter => TexturePreset::AlienFighterAtlas,
             MeshKind::AlienProbe => TexturePreset::AlienProbeAtlas,
             MeshKind::AlienCruiser => TexturePreset::AlienCruiserAtlas,
@@ -516,6 +536,8 @@ pub enum TexturePreset {
     LaserTubeAtlas,
     GasPipeAtlas,
     Beam2mAtlas,
+    TurretBaseAtlas,
+    LaserCannonAtlas,
     AlienFighterAtlas,
     AlienProbeAtlas,
     AlienCruiserAtlas,
@@ -528,10 +550,12 @@ pub enum TexturePreset {
 }
 
 impl TexturePreset {
-    pub const BUILTIN: [TexturePreset; 11] = [
+    pub const BUILTIN: [TexturePreset; 13] = [
         TexturePreset::LaserTubeAtlas,
         TexturePreset::GasPipeAtlas,
         TexturePreset::Beam2mAtlas,
+        TexturePreset::TurretBaseAtlas,
+        TexturePreset::LaserCannonAtlas,
         TexturePreset::AlienFighterAtlas,
         TexturePreset::AlienProbeAtlas,
         TexturePreset::AlienCruiserAtlas,
@@ -567,6 +591,8 @@ impl TexturePreset {
             TexturePreset::LaserTubeAtlas => "laser_tube_atlas.png (Tubo laser)",
             TexturePreset::GasPipeAtlas => "gas_pipe_atlas.png (Tubo del gas)",
             TexturePreset::Beam2mAtlas => "parallelepipedo_2m_atlas.png (6 colori)",
+            TexturePreset::TurretBaseAtlas => "turret_base_atlas.png (Torretta)",
+            TexturePreset::LaserCannonAtlas => "laser_cannon_atlas.png (Cannone + Fiamma)",
             TexturePreset::AlienFighterAtlas => "alien_fighter_atlas.png (Caccia alieno)",
             TexturePreset::AlienProbeAtlas => "alien_probe_atlas.png (Sonda aliena)",
             TexturePreset::AlienCruiserAtlas => "alien_cruiser_atlas.png (Corazzato alieno)",
@@ -604,6 +630,8 @@ impl TexturePreset {
             TexturePreset::LaserTubeAtlas => Some("laser_tube_atlas.png"),
             TexturePreset::GasPipeAtlas => Some("gas_pipe_atlas.png"),
             TexturePreset::Beam2mAtlas => Some("parallelepipedo_2m_atlas.png"),
+            TexturePreset::TurretBaseAtlas => Some("turret_base_atlas.png"),
+            TexturePreset::LaserCannonAtlas => Some("laser_cannon_atlas.png"),
             TexturePreset::AlienFighterAtlas => Some("alien_fighter_atlas.png"),
             TexturePreset::AlienProbeAtlas => Some("alien_probe_atlas.png"),
             TexturePreset::AlienCruiserAtlas => Some("alien_cruiser_atlas.png"),
