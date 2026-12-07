@@ -18,6 +18,8 @@ pub struct UiActions {
     pub reset_uv_clicked: bool,
     pub save_state_clicked: bool,
     pub reset_all_clicked: bool,
+    pub exit_action: Option<bool>,
+    pub cancel_exit: bool,
 }
 
 pub struct UiStateMut<'a> {
@@ -47,6 +49,7 @@ pub struct UiStateMut<'a> {
     pub auto_match_texture: &'a mut bool,
     pub light_azimuth_deg: &'a mut f32,
     pub light_elevation_deg: &'a mut f32,
+    pub show_exit_confirm: bool,
 }
 
 //--------------------------------------
@@ -390,10 +393,15 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                     }
                 });
                 if !state.save_status.is_empty() {
+                    let status_col = if state.save_status.starts_with("Errore") {
+                        Color32::from_rgb(245, 115, 115)
+                    } else {
+                        Color32::from_rgb(155, 200, 165)
+                    };
                     ui.label(
                         egui::RichText::new(state.save_status)
                             .small()
-                            .color(Color32::from_rgb(155, 200, 165)),
+                            .color(status_col),
                     );
                 }
 
@@ -414,7 +422,8 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                                  • M: Cambia solido 3D\n\
                                  • T: Wireframe triangoli\n\
                                  • Space: Pausa/Riprendi rotazione\n\
-                                 • R: Reset vista\n\n\
+                                 • R: Reset vista\n\
+                                 • Esc: Conferma uscita (S salva, N esci, Esc annulla)\n\n\
                                  PS5 DualSense:\n\
                                  • Stick DX: Orbita 3D | Stick SX: Muovi camera\n\
                                  • L2 / R2: Zoom | L1 / R1: Ruota modello\n\
@@ -428,6 +437,29 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                     });
             });
     });
+
+    if state.show_exit_confirm {
+        egui::Window::new("Conferma uscita")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label("Vuoi salvare lo stato prima di uscire?");
+                ui.small("~/Downloads/rust_texture_state.json");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Sì [S] (Salva ed esci)").clicked() {
+                        actions.exit_action = Some(true);
+                    }
+                    if ui.button("No [N] (Esci senza salvare)").clicked() {
+                        actions.exit_action = Some(false);
+                    }
+                    if ui.button("Cancella [Esc]").clicked() {
+                        actions.cancel_exit = true;
+                    }
+                });
+            });
+    }
 
     actions
 }

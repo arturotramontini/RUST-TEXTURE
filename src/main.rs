@@ -95,6 +95,7 @@ struct App {
     last_frame: Instant,
     frame_times_ms: VecDeque<f64>,
     fps: f64,
+    show_exit_confirm: bool,
     should_exit: bool,
 }
 
@@ -168,6 +169,7 @@ impl App {
             last_frame: now,
             frame_times_ms: VecDeque::with_capacity(ROLLING_WINDOW),
             fps: TARGET_FPS as f64,
+            show_exit_confirm: false,
             should_exit: false,
         }
     }
@@ -742,6 +744,7 @@ impl App {
                     auto_match_texture: &mut self.auto_match_texture,
                     light_azimuth_deg: &mut self.light_azimuth_deg,
                     light_elevation_deg: &mut self.light_elevation_deg,
+                    show_exit_confirm: self.show_exit_confirm,
                 };
                 ui_actions = draw_hud_ui(ctx, &mut ui_state);
             });
@@ -920,6 +923,16 @@ impl App {
         if ui_actions.reset_all_clicked {
             self.reset_all_to_default();
         }
+        if ui_actions.cancel_exit {
+            self.show_exit_confirm = false;
+        }
+        if let Some(save_before_exit) = ui_actions.exit_action {
+            if save_before_exit {
+                self.save_state();
+            }
+            self.show_exit_confirm = false;
+            self.should_exit = true;
+        }
     }
 }
 
@@ -1020,8 +1033,11 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
-                self.save_state();
-                self.should_exit = true;
+                self.show_exit_confirm = true;
+                if let Some(gpu) = self.gpu.as_ref() {
+                    gpu.hud_window.set_minimized(false);
+                    gpu.hud_window.focus_window();
+                }
             }
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = self.gpu.as_mut() {
@@ -1039,9 +1055,29 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(mods) => {
                 self.input.sprint = mods.state().shift_key();
             }
-            WindowEvent::KeyboardInput { event, .. } if !egui_wants_kb => {
+            WindowEvent::KeyboardInput { event, .. } if self.show_exit_confirm || !egui_wants_kb => {
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    if self.show_exit_confirm {
+                        if pressed && !event.repeat {
+                            match code {
+                                KeyCode::KeyS => {
+                                    self.save_state();
+                                    self.show_exit_confirm = false;
+                                    self.should_exit = true;
+                                }
+                                KeyCode::KeyN => {
+                                    self.show_exit_confirm = false;
+                                    self.should_exit = true;
+                                }
+                                KeyCode::Escape => {
+                                    self.show_exit_confirm = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                        return;
+                    }
                     match code {
                         KeyCode::KeyW | KeyCode::ArrowUp => self.input.forward = pressed,
                         KeyCode::KeyS | KeyCode::ArrowDown => self.input.backward = pressed,
@@ -1071,8 +1107,13 @@ impl ApplicationHandler for App {
                             }
                         }
                         KeyCode::Escape if pressed && !event.repeat => {
-                            self.save_state();
-                            self.should_exit = true;
+                            self.show_exit_confirm = !self.show_exit_confirm;
+                            if self.show_exit_confirm {
+                                if let Some(gpu) = self.gpu.as_ref() {
+                                    gpu.hud_window.set_minimized(false);
+                                    gpu.hud_window.focus_window();
+                                }
+                            }
                         }
                         _ => {}
                     }

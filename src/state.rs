@@ -712,7 +712,9 @@ pub fn assets_dir() -> PathBuf {
             }
         }
     }
-    candidate
+    std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join("Downloads").join("rust_texture_assets"))
+        .unwrap_or(candidate)
 }
 
 //--------------------------------------
@@ -736,6 +738,8 @@ pub fn assets_dir() -> PathBuf {
 //blk
 //--------------------------------------
 pub fn state_json_path() -> PathBuf {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    cwd.join("rust-texture-state.json")
+    std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join("Downloads"))
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("rust_texture_state.json")
 }
