@@ -14,6 +14,12 @@ pub const MAX_ZOOM_DIST: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MeshKind {
+    LaserTube,
+    GasPipe,
+    Beam2m,
+    AlienFighter,
+    AlienProbe,
+    AlienCruiser,
     Amanita,
     Character,
     Cube,
@@ -22,7 +28,13 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [MeshKind; 5] = [
+    pub const ALL: [MeshKind; 11] = [
+        MeshKind::LaserTube,
+        MeshKind::GasPipe,
+        MeshKind::Beam2m,
+        MeshKind::AlienFighter,
+        MeshKind::AlienProbe,
+        MeshKind::AlienCruiser,
         MeshKind::Amanita,
         MeshKind::Character,
         MeshKind::Cube,
@@ -52,11 +64,33 @@ impl MeshKind {
     //--------------------------------------
     pub fn label(self) -> &'static str {
         match self {
+            MeshKind::LaserTube => "Tubo spara laser (default minimal)",
+            MeshKind::GasPipe => "Tubo del gas (ultra-semplice 1 cilindro)",
+            MeshKind::Beam2m => "Parallelepipedo 2x0.3x0.1 m (6 colori)",
+            MeshKind::AlienFighter => "Caccia Alieno (stilizzato simmetrico)",
+            MeshKind::AlienProbe => "Sonda Aliena (stilizzata simmetrica)",
+            MeshKind::AlienCruiser => "Corazzato Alieno (stilizzato simmetrico)",
             MeshKind::Amanita => "Fungo Amanita (Atlas 4 parti)",
             MeshKind::Character => "Personaggio Drone (stile RUST-JOYSTICK)",
             MeshKind::Cube => "Cubo 6 facce (Atlas a croce)",
             MeshKind::Sphere => "Sfera / Cupola",
             MeshKind::Cylinder => "Cilindro / Torretta",
+        }
+    }
+
+    pub fn default_folder_name(self) -> &'static str {
+        match self {
+            MeshKind::LaserTube => "tubo_spara_laser",
+            MeshKind::GasPipe => "tubo_gas_semplice",
+            MeshKind::Beam2m => "parallelepipedo_2m",
+            MeshKind::AlienFighter => "caccia_alieno",
+            MeshKind::AlienProbe => "sonda_aliena",
+            MeshKind::AlienCruiser => "corazzato_alieno",
+            MeshKind::Amanita => "fungo_amanita",
+            MeshKind::Character => "drone_joystick",
+            MeshKind::Cube => "cubo_6_facce",
+            MeshKind::Sphere => "sfera",
+            MeshKind::Cylinder => "cilindro",
         }
     }
 
@@ -132,10 +166,31 @@ impl MeshKind {
     //--------------------------------------
     pub fn recommended_texture(self) -> TexturePreset {
         match self {
+            MeshKind::LaserTube => TexturePreset::LaserTubeAtlas,
+            MeshKind::GasPipe => TexturePreset::GasPipeAtlas,
+            MeshKind::Beam2m => TexturePreset::Beam2mAtlas,
+            MeshKind::AlienFighter => TexturePreset::AlienFighterAtlas,
+            MeshKind::AlienProbe => TexturePreset::AlienProbeAtlas,
+            MeshKind::AlienCruiser => TexturePreset::AlienCruiserAtlas,
             MeshKind::Amanita => TexturePreset::AmanitaAtlas,
             MeshKind::Character => TexturePreset::CharacterAtlas,
             MeshKind::Cube => TexturePreset::CubeAtlas,
             MeshKind::Sphere | MeshKind::Cylinder => TexturePreset::UvChecker,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LaserTubeParams {
+    pub length: f32,
+    pub radius: f32,
+}
+
+impl Default for LaserTubeParams {
+    fn default() -> Self {
+        Self {
+            length: 1.80,
+            radius: 0.20,
         }
     }
 }
@@ -458,6 +513,12 @@ pub enum WrapMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TexturePreset {
+    LaserTubeAtlas,
+    GasPipeAtlas,
+    Beam2mAtlas,
+    AlienFighterAtlas,
+    AlienProbeAtlas,
+    AlienCruiserAtlas,
     AmanitaAtlas,
     CharacterAtlas,
     CubeAtlas,
@@ -467,7 +528,13 @@ pub enum TexturePreset {
 }
 
 impl TexturePreset {
-    pub const BUILTIN: [TexturePreset; 5] = [
+    pub const BUILTIN: [TexturePreset; 11] = [
+        TexturePreset::LaserTubeAtlas,
+        TexturePreset::GasPipeAtlas,
+        TexturePreset::Beam2mAtlas,
+        TexturePreset::AlienFighterAtlas,
+        TexturePreset::AlienProbeAtlas,
+        TexturePreset::AlienCruiserAtlas,
         TexturePreset::AmanitaAtlas,
         TexturePreset::CharacterAtlas,
         TexturePreset::CubeAtlas,
@@ -497,6 +564,12 @@ impl TexturePreset {
     //--------------------------------------
     pub fn label(self) -> &'static str {
         match self {
+            TexturePreset::LaserTubeAtlas => "laser_tube_atlas.png (Tubo laser)",
+            TexturePreset::GasPipeAtlas => "gas_pipe_atlas.png (Tubo del gas)",
+            TexturePreset::Beam2mAtlas => "parallelepipedo_2m_atlas.png (6 colori)",
+            TexturePreset::AlienFighterAtlas => "alien_fighter_atlas.png (Caccia alieno)",
+            TexturePreset::AlienProbeAtlas => "alien_probe_atlas.png (Sonda aliena)",
+            TexturePreset::AlienCruiserAtlas => "alien_cruiser_atlas.png (Corazzato alieno)",
             TexturePreset::AmanitaAtlas => "amanita_atlas.png (Fungo 4 parti)",
             TexturePreset::CharacterAtlas => "character_atlas.png (Personaggio)",
             TexturePreset::CubeAtlas => "cube_atlas.png (Cubo 6 facce)",
@@ -528,6 +601,12 @@ impl TexturePreset {
     //--------------------------------------
     pub fn filename(self) -> Option<&'static str> {
         match self {
+            TexturePreset::LaserTubeAtlas => Some("laser_tube_atlas.png"),
+            TexturePreset::GasPipeAtlas => Some("gas_pipe_atlas.png"),
+            TexturePreset::Beam2mAtlas => Some("parallelepipedo_2m_atlas.png"),
+            TexturePreset::AlienFighterAtlas => Some("alien_fighter_atlas.png"),
+            TexturePreset::AlienProbeAtlas => Some("alien_probe_atlas.png"),
+            TexturePreset::AlienCruiserAtlas => Some("alien_cruiser_atlas.png"),
             TexturePreset::AmanitaAtlas => Some("amanita_atlas.png"),
             TexturePreset::CharacterAtlas => Some("character_atlas.png"),
             TexturePreset::CubeAtlas => Some("cube_atlas.png"),
@@ -598,6 +677,19 @@ impl CameraState {
         let cy = self.yaw.cos();
         self.target + Vec3::new(sy * cp, sp, cy * cp) * self.distance
     }
+
+    pub fn frame_bounds(min: Vec3, max: Vec3) -> Self {
+        let center = (min + max) * 0.5;
+        let extent = (max - min).length().max(0.8);
+        let mut cam = Self {
+            target: center,
+            yaw: 0.68,
+            pitch: 0.30,
+            distance: (extent * 1.75).clamp(MIN_ZOOM_DIST, MAX_ZOOM_DIST),
+        };
+        cam.clamp();
+        cam
+    }
 }
 
 #[derive(Debug, Default)]
@@ -624,6 +716,8 @@ pub struct SavedState {
     pub texture_preset: TexturePreset,
     pub custom_texture_path: String,
     pub mesh_segments: u32,
+    #[serde(default)]
+    pub laser_tube: LaserTubeParams,
     pub uv_scale: f32,
     pub uv_offset: [f32; 2],
     pub triplanar_sharpness: f32,
@@ -646,16 +740,22 @@ pub struct SavedState {
 
 impl Default for SavedState {
     fn default() -> Self {
-        let cam = CameraState::default();
+        let cam = CameraState {
+            target: Vec3::new(0.0, 0.0, 0.90),
+            yaw: 0.72,
+            pitch: 0.30,
+            distance: 3.6,
+        };
         Self {
-            mesh_kind: MeshKind::Amanita,
+            mesh_kind: MeshKind::LaserTube,
             mapping_mode: MappingMode::UvAtlas,
             shading_mode: ShadingMode::LitSmooth,
             filter_mode: FilterMode::Linear,
             wrap_mode: WrapMode::Repeat,
-            texture_preset: TexturePreset::AmanitaAtlas,
+            texture_preset: TexturePreset::LaserTubeAtlas,
             custom_texture_path: String::new(),
             mesh_segments: 16,
+            laser_tube: LaserTubeParams::default(),
             uv_scale: 1.0,
             uv_offset: [0.0, 0.0],
             triplanar_sharpness: 4.0,
@@ -737,6 +837,17 @@ pub fn assets_dir() -> PathBuf {
 //
 //blk
 //--------------------------------------
+pub fn objects_dir() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd_objects = cwd.join("objects");
+    if cwd_objects.exists() || cwd.join("Cargo.toml").exists() {
+        return cwd_objects;
+    }
+    std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join("Downloads").join("rust_texture_objects"))
+        .unwrap_or(cwd_objects)
+}
+
 pub fn state_json_path() -> PathBuf {
     std::env::var("HOME")
         .map(|h| PathBuf::from(h).join("Downloads"))

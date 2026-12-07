@@ -1,0 +1,74 @@
+{
+  "format_version": 1,
+  "name": "tubo_spara_laser",
+  "generator": "rust-texture v1.0.1",
+  "mesh_file": "mesh.obj",
+  "material_file": "material.mtl",
+  "texture_file": "texture.png",
+  "mesh_kind": "LaserTube",
+  "segments": 16,
+  "mapping_mode": "UvAtlas",
+  "uv_origin": "bottom_left_obj",
+  "uv_scale": 1.0,
+  "uv_offset": [
+    0.0,
+    0.0
+  ],
+  "filter_mode": "Linear",
+  "wrap_mode": "Repeat",
+  "coordinate_system": {
+    "handedness": "right_handed",
+    "up": "+Y",
+    "forward": "+Z"
+  },
+  "vertex_count": 383,
+  "triangle_count": 556,
+  "bounds": {
+    "min": [
+      -0.256,
+      -0.256,
+      0.0
+    ],
+    "max": [
+      0.256,
+      0.29200003,
+      1.8
+    ],
+    "size": [
+      0.512,
+      0.54800004,
+      1.8
+    ]
+  },
+  "anchors": {
+    "pivot": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "muzzle": [
+      0.0,
+      0.0,
+      1.8
+    ],
+    "aim_dir": [
+      0.0,
+      0.0,
+      1.0
+    ]
+  },
+  "parts": [
+    {
+      "id": 0,
+      "name": "Canna (Sinistra)"
+    },
+    {
+      "id": 1,
+      "name": "Anelli Energia (Alto-DX)"
+    },
+    {
+      "id": 2,
+      "name": "Lente Laser (Basso-DX)"
+    }
+  ]
+}

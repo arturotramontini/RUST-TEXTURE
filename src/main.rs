@@ -1,10 +1,12 @@
 mod gpu;
 mod mesh;
+mod object3d;
 mod state;
 mod texture;
 mod ui;
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,10 +22,14 @@ use winit::window::{Window, WindowId};
 
 use crate::gpu::{GpuState, SceneUniform};
 use crate::mesh::{build_mesh, MeshData};
+use crate::object3d::{
+    ensure_default_laser_tube_object, export_object_package, list_created_objects,
+    load_object_from_folder, CreatedObjectEntry, ExportObjectRequest,
+};
 use crate::state::{
-    assets_dir, state_json_path, CameraState, FilterMode, InputState, MappingMode, MeshKind,
-    SavedState, ShadingMode, TexturePreset, WindowRect, WrapMode, APP_VERSION, FRAME_DURATION,
-    MAX_ZOOM_DIST, MIN_ZOOM_DIST, ROLLING_WINDOW, TARGET_FPS,
+    assets_dir, objects_dir, state_json_path, CameraState, FilterMode, InputState, LaserTubeParams,
+    MappingMode, MeshKind, SavedState, ShadingMode, TexturePreset, WindowRect, WrapMode,
+    APP_VERSION, FRAME_DURATION, MAX_ZOOM_DIST, MIN_ZOOM_DIST, ROLLING_WINDOW, TARGET_FPS,
 };
 use crate::texture::{ensure_builtin_pngs, load_preset_texture, LoadedTexture};
 use crate::ui::{draw_hud_ui, UiActions, UiStateMut};
@@ -63,8 +69,17 @@ struct App {
 
     mesh_kind: MeshKind,
     mesh_segments: u32,
+    laser_tube: LaserTubeParams,
     mesh: MeshData,
     active_texture: LoadedTexture,
+
+    created_objects: Vec<CreatedObjectEntry>,
+    objects_root_label: String,
+    loaded_object_name: Option<String>,
+    object_status: String,
+    show_create_dialog: bool,
+    create_object_name: String,
+    create_open_in_finder: bool,
 
     mapping_mode: MappingMode,
     shading_mode: ShadingMode,
@@ -104,6 +119,13 @@ impl App {
         if let Err(err) = ensure_builtin_pngs(false) {
             eprintln!("Avviso generazione PNG: {err}");
         }
+        let default_obj_status = match ensure_default_laser_tube_object() {
+            Ok(dir) => format!("Oggetto default pronto: {}", dir.display()),
+            Err(err) => {
+                eprintln!("Avviso creazione oggetto default: {err}");
+                format!("Errore oggetto default: {err}")
+            }
+        };
 
         let path = state_json_path();
         let (saved, save_status) = if path.exists() {
@@ -118,11 +140,15 @@ impl App {
             (SavedState::default(), "Pronto (PNG generati in assets/)".to_string())
         };
 
-        let mesh = build_mesh(saved.mesh_kind, saved.mesh_segments);
+        let mesh = build_mesh(saved.mesh_kind, saved.mesh_segments, saved.laser_tube);
         let active_texture =
             load_preset_texture(saved.texture_preset, &saved.custom_texture_path)
-                .or_else(|_| load_preset_texture(TexturePreset::AmanitaAtlas, ""))
+                .or_else(|_| load_preset_texture(TexturePreset::LaserTubeAtlas, ""))
                 .expect("Impossibile caricare la texture iniziale");
+
+        let created_objects = list_created_objects();
+        let objects_root_label = objects_dir().display().to_string();
+        let create_object_name = saved.mesh_kind.default_folder_name().to_string();
 
         let now = Instant::now();
         let mut camera = CameraState {
@@ -141,8 +167,16 @@ impl App {
             camera,
             mesh_kind: saved.mesh_kind,
             mesh_segments: saved.mesh_segments,
+            laser_tube: saved.laser_tube,
             mesh,
             active_texture,
+            created_objects,
+            objects_root_label,
+            loaded_object_name: None,
+            object_status: default_obj_status,
+            show_create_dialog: false,
+            create_object_name,
+            create_open_in_finder: false,
             mapping_mode: saved.mapping_mode,
             shading_mode: saved.shading_mode,
             filter_mode: saved.filter_mode,
@@ -195,9 +229,98 @@ impl App {
     //blk
     //--------------------------------------
     fn rebuild_mesh(&mut self) {
-        self.mesh = build_mesh(self.mesh_kind, self.mesh_segments);
+        self.loaded_object_name = None;
+        self.mesh = build_mesh(self.mesh_kind, self.mesh_segments, self.laser_tube);
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.update_mesh(&self.mesh);
+        }
+    }
+
+    fn refresh_created_objects(&mut self) {
+        self.objects_root_label = objects_dir().display().to_string();
+        self.created_objects = list_created_objects();
+    }
+
+    fn open_create_dialog(&mut self) {
+        if self.loaded_object_name.is_some() {
+            self.rebuild_mesh();
+            self.reload_active_texture();
+        }
+        if self.create_object_name.trim().is_empty() {
+            self.create_object_name = self.mesh_kind.default_folder_name().to_string();
+        }
+        self.show_create_dialog = true;
+    }
+
+    fn create_object_now(&mut self) {
+        let req = ExportObjectRequest {
+            name: &self.create_object_name,
+            mesh_kind: self.mesh_kind,
+            segments: self.mesh_segments,
+            laser_params: self.laser_tube,
+            mapping_mode: self.mapping_mode,
+            uv_scale: self.uv_scale,
+            uv_offset: self.uv_offset,
+            filter_mode: self.filter_mode,
+            wrap_mode: self.wrap_mode,
+            mesh: &self.mesh,
+            texture: &self.active_texture,
+        };
+        match export_object_package(&req) {
+            Ok(dir) => {
+                self.object_status = format!("Creato oggetto 3D: {}", dir.display());
+                self.show_create_dialog = false;
+                self.refresh_created_objects();
+                if self.create_open_in_finder {
+                    let _ = Command::new("/usr/bin/open").arg(&dir).spawn();
+                }
+            }
+            Err(err) => {
+                self.object_status = format!("Errore creazione oggetto: {err}");
+            }
+        }
+    }
+
+    fn open_objects_folder(&mut self) {
+        let dir = objects_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = Command::new("/usr/bin/open").arg(&dir).spawn();
+        self.object_status = format!("Aperta cartella: {}", dir.display());
+    }
+
+    fn reveal_folder(&mut self, dir: &Path) {
+        let _ = Command::new("/usr/bin/open").arg(dir).spawn();
+        self.object_status = format!("Aperta cartella: {}", dir.display());
+    }
+
+    fn load_created_object(&mut self, dir: &Path) {
+        match load_object_from_folder(dir) {
+            Ok((mesh, tex, manifest)) => {
+                let folder_name = dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "oggetto".to_string());
+                self.mesh = mesh;
+                self.active_texture = tex;
+                self.loaded_object_name = Some(folder_name.clone());
+                if let Some(m) = manifest {
+                    self.filter_mode = m.filter_mode;
+                    self.wrap_mode = m.wrap_mode;
+                    // Gli UV sono gia baked nel mesh.obj esportato: usiamo UvAtlas scala 1.0
+                    self.mapping_mode = MappingMode::UvAtlas;
+                    self.uv_scale = 1.0;
+                    self.uv_offset = [0.0, 0.0];
+                }
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.update_mesh(&self.mesh);
+                    gpu.update_texture(&self.active_texture, self.filter_mode, self.wrap_mode);
+                }
+                self.reset_view();
+                self.object_status = format!("Caricato da cartella: {folder_name}/");
+            }
+            Err(err) => {
+                self.object_status = format!("Errore caricamento oggetto: {err}");
+            }
         }
     }
 
@@ -385,6 +508,7 @@ impl App {
             texture_preset: self.texture_preset,
             custom_texture_path: self.custom_texture_path.clone(),
             mesh_segments: self.mesh_segments,
+            laser_tube: self.laser_tube,
             uv_scale: self.uv_scale,
             uv_offset: self.uv_offset,
             triplanar_sharpness: self.triplanar_sharpness,
@@ -435,7 +559,8 @@ impl App {
     //blk
     //--------------------------------------
     fn reset_view(&mut self) {
-        self.camera = CameraState::default();
+        let (bmin, bmax) = self.mesh.bounds();
+        self.camera = CameraState::frame_bounds(bmin, bmax);
         self.model_yaw = 0.0;
     }
 
@@ -463,6 +588,7 @@ impl App {
         let def = SavedState::default();
         self.mesh_kind = def.mesh_kind;
         self.mesh_segments = def.mesh_segments;
+        self.laser_tube = def.laser_tube;
         self.mapping_mode = def.mapping_mode;
         self.shading_mode = def.shading_mode;
         self.filter_mode = def.filter_mode;
@@ -724,8 +850,13 @@ impl App {
                     preview_tex: preview_handle.as_ref(),
                     texture_status: &self.active_texture.status_label,
                     save_status: &self.save_status,
+                    object_status: &self.object_status,
+                    objects_root_label: &self.objects_root_label,
+                    created_objects: &self.created_objects,
+                    loaded_object_name: self.loaded_object_name.as_deref(),
                     mesh_kind: &mut self.mesh_kind,
                     mesh_segments: &mut self.mesh_segments,
+                    laser_tube: &mut self.laser_tube,
                     mapping_mode: &mut self.mapping_mode,
                     shading_mode: &mut self.shading_mode,
                     filter_mode: &mut self.filter_mode,
@@ -744,6 +875,9 @@ impl App {
                     auto_match_texture: &mut self.auto_match_texture,
                     light_azimuth_deg: &mut self.light_azimuth_deg,
                     light_elevation_deg: &mut self.light_elevation_deg,
+                    show_create_dialog: self.show_create_dialog,
+                    create_object_name: &mut self.create_object_name,
+                    create_open_in_finder: &mut self.create_open_in_finder,
                     show_exit_confirm: self.show_exit_confirm,
                 };
                 ui_actions = draw_hud_ui(ctx, &mut ui_state);
@@ -923,6 +1057,33 @@ impl App {
         if ui_actions.reset_all_clicked {
             self.reset_all_to_default();
         }
+        if ui_actions.open_create_dialog_clicked {
+            self.open_create_dialog();
+        }
+        if ui_actions.confirm_create_object_clicked {
+            self.create_object_now();
+        }
+        if ui_actions.cancel_create_dialog_clicked {
+            self.show_create_dialog = false;
+        }
+        if ui_actions.open_objects_dir_clicked {
+            self.open_objects_folder();
+        }
+        if ui_actions.refresh_objects_clicked {
+            self.refresh_created_objects();
+        }
+        if let Some(dir) = ui_actions.load_object_dir {
+            self.load_created_object(&dir);
+        }
+        if let Some(dir) = ui_actions.reveal_object_dir {
+            self.reveal_folder(&dir);
+        }
+        if ui_actions.exit_loaded_object_clicked {
+            self.rebuild_mesh();
+            self.reload_active_texture();
+            self.reset_view();
+            self.object_status = "Tornato al generatore procedurale".to_string();
+        }
         if ui_actions.cancel_exit {
             self.show_exit_confirm = false;
         }
@@ -1055,7 +1216,9 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(mods) => {
                 self.input.sprint = mods.state().shift_key();
             }
-            WindowEvent::KeyboardInput { event, .. } if self.show_exit_confirm || !egui_wants_kb => {
+            WindowEvent::KeyboardInput { event, .. }
+                if self.show_exit_confirm || !egui_wants_kb || matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
+            {
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if self.show_exit_confirm {
@@ -1076,6 +1239,13 @@ impl ApplicationHandler for App {
                                 _ => {}
                             }
                         }
+                        return;
+                    }
+                    if self.show_create_dialog && code == KeyCode::Escape && pressed && !event.repeat {
+                        self.show_create_dialog = false;
+                        return;
+                    }
+                    if egui_wants_kb {
                         return;
                     }
                     match code {
@@ -1243,7 +1413,7 @@ mod tests {
     #[test]
     fn verify_meshes_pngs_and_shader() {
         for kind in MeshKind::ALL {
-            let m = build_mesh(kind, 16);
+            let m = build_mesh(kind, 16, LaserTubeParams::default());
             assert!(m.triangle_count() > 0, "Mesh {:?} vuota", kind);
             for &idx in &m.indices {
                 assert!((idx as usize) < m.vertices.len(), "Indice fuori range");
@@ -1259,6 +1429,25 @@ mod tests {
             let fname = preset.filename().unwrap();
             assert!(dir.join(fname).exists());
         }
+
+        // Verifica generazione e ricaricamento dell'oggetto default 'tubo_spara_laser'
+        let obj_dir = ensure_default_laser_tube_object().expect("Creazione tubo_spara_laser fallita");
+        assert!(obj_dir.join("mesh.obj").exists());
+        assert!(obj_dir.join("material.mtl").exists());
+        assert!(obj_dir.join("texture.png").exists());
+        assert!(obj_dir.join("object.json").exists());
+
+        let (loaded_mesh, loaded_tex, manifest) =
+            load_object_from_folder(&obj_dir).expect("Ricaricamento tubo_spara_laser fallito");
+        assert!(loaded_mesh.triangle_count() > 0);
+        assert_eq!(loaded_mesh.parts.len(), 3);
+        assert_eq!(loaded_tex.width, 512);
+        assert_eq!(loaded_tex.height, 512);
+        let manifest = manifest.expect("Manifest object.json mancante");
+        assert_eq!(manifest.name, "tubo_spara_laser");
+        assert_eq!(manifest.anchors.pivot, [0.0, 0.0, 0.0]);
+        assert!(manifest.anchors.muzzle.is_some());
+        assert_eq!(manifest.anchors.aim_dir, Some([0.0, 0.0, 1.0]));
 
         // Validazione completa dello shader WGSL su GPU Metal tramite wgpu
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());

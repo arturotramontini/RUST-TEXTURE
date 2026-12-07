@@ -1,0 +1,87 @@
+{
+  "format_version": 1,
+  "name": "parallelepipedo_2m",
+  "generator": "rust-texture v1.0.1",
+  "mesh_file": "mesh.obj",
+  "material_file": "material.mtl",
+  "texture_file": "texture.png",
+  "mesh_kind": "Beam2m",
+  "segments": 1,
+  "mapping_mode": "UvAtlas",
+  "uv_origin": "bottom_left_obj",
+  "uv_scale": 1.0,
+  "uv_offset": [
+    0.0,
+    0.0
+  ],
+  "filter_mode": "Linear",
+  "wrap_mode": "Repeat",
+  "coordinate_system": {
+    "handedness": "right_handed",
+    "up": "+Y",
+    "forward": "+Z",
+    "unit": "meter"
+  },
+  "vertex_count": 24,
+  "triangle_count": 12,
+  "bounds": {
+    "min": [
+      -0.15,
+      -0.05,
+      0.0
+    ],
+    "max": [
+      0.15,
+      0.05,
+      2.0
+    ],
+    "size": [
+      0.3,
+      0.1,
+      2.0
+    ]
+  },
+  "anchors": {
+    "pivot": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "muzzle": [
+      0.0,
+      0.0,
+      2.0
+    ],
+    "aim_dir": [
+      0.0,
+      0.0,
+      1.0
+    ]
+  },
+  "parts": [
+    {
+      "id": 0,
+      "name": "Sopra (+Y) #550000"
+    },
+    {
+      "id": 1,
+      "name": "Destra (+X) #005500"
+    },
+    {
+      "id": 2,
+      "name": "Sotto (-Y) #000055"
+    },
+    {
+      "id": 3,
+      "name": "Sinistra (-X) #555500"
+    },
+    {
+      "id": 4,
+      "name": "Retro (-Z) #404040"
+    },
+    {
+      "id": 5,
+      "name": "Fronte (+Z) #606060"
+    }
+  ]
+}

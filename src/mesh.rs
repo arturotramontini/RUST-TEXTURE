@@ -3,7 +3,7 @@ use std::f32::consts::{PI, TAU};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
-use crate::state::MeshKind;
+use crate::state::{LaserTubeParams, MeshKind};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -26,7 +26,7 @@ pub struct LineVertex {
 #[derive(Clone, Debug)]
 pub struct PartInfo {
     pub id: u32,
-    pub name: &'static str,
+    pub name: String,
     pub ui_color: [u8; 3],
 }
 
@@ -40,6 +40,20 @@ pub struct MeshData {
 impl MeshData {
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
+    }
+
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        if self.vertices.is_empty() {
+            return (Vec3::ZERO, Vec3::ZERO);
+        }
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for v in &self.vertices {
+            let p = Vec3::from(v.position);
+            min = min.min(p);
+            max = max.max(p);
+        }
+        (min, max)
     }
 
     //--------------------------------------
@@ -107,14 +121,1022 @@ impl MeshData {
 //
 //blk
 //--------------------------------------
-pub fn build_mesh(kind: MeshKind, segments: u32) -> MeshData {
+pub fn build_mesh(kind: MeshKind, segments: u32, laser_params: LaserTubeParams) -> MeshData {
     let segs = segments.clamp(6, 48);
     match kind {
+        MeshKind::LaserTube => build_laser_tube(segs, laser_params),
+        MeshKind::GasPipe => build_gas_pipe(segs, laser_params),
+        MeshKind::Beam2m => build_beam_2m(),
+        MeshKind::AlienFighter => build_alien_fighter(),
+        MeshKind::AlienProbe => build_alien_probe(),
+        MeshKind::AlienCruiser => build_alien_cruiser(),
         MeshKind::Amanita => build_amanita(segs),
         MeshKind::Character => build_joystick_character(segs),
         MeshKind::Cube => build_cube_atlas(),
         MeshKind::Sphere => build_uv_sphere(segs),
         MeshKind::Cylinder => build_cylinder_atlas(segs),
+    }
+}
+
+//--------------------------------------
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//blk
+//--------------------------------------
+/// Emette un quad garantendo che la normale punti nella direzione `outward_hint`.
+#[allow(clippy::too_many_arguments)]
+fn push_quad_outward(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    uv0: [f32; 2],
+    uv1: [f32; 2],
+    uv2: [f32; 2],
+    uv3: [f32; 2],
+    outward_hint: Vec3,
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let n = (p1 - p0).cross(p2 - p0);
+    if n.dot(outward_hint) >= 0.0 {
+        push_quad(verts, indices, p0, p1, p2, p3, uv0, uv1, uv2, uv3, color, part_id);
+    } else {
+        push_quad(verts, indices, p0, p3, p2, p1, uv0, uv3, uv2, uv1, color, part_id);
+    }
+}
+
+/// Emette una piastra/ala solida chiusa (6 facce) da 4 angoli centrali + semi-spessore `half_thick`.
+#[allow(clippy::too_many_arguments)]
+fn push_solid_slab(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    corners: [Vec3; 4],
+    half_thick: Vec3,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let top: [Vec3; 4] = corners.map(|c| c + half_thick);
+    let bot: [Vec3; 4] = corners.map(|c| c - half_thick);
+    let center = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+
+    // Faccia superiore (+half_thick) e inferiore (-half_thick)
+    push_quad_outward(
+        verts, indices, top[0], top[1], top[2], top[3],
+        [u0, v1], [u1, v1], [u1, v0], [u0, v0],
+        half_thick, color, part_id,
+    );
+    push_quad_outward(
+        verts, indices, bot[0], bot[1], bot[2], bot[3],
+        [u0, v1], [u1, v1], [u1, v0], [u0, v0],
+        -half_thick, color, part_id,
+    );
+
+    // 4 bordi laterali chiusi
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let edge_mid = (corners[i] + corners[j]) * 0.5;
+        let outward = edge_mid - center;
+        push_quad_outward(
+            verts, indices, bot[i], bot[j], top[j], top[i],
+            [u0, v1], [u1, v1], [u1, v0], [u0, v0],
+            outward, color, part_id,
+        );
+    }
+}
+
+/// Piccolo cilindro sfaccettato (es. 6 lati) lungo Z, chiuso sui due tappi.
+#[allow(clippy::too_many_arguments)]
+fn push_mini_cyl_z(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    cx: f32,
+    cy: f32,
+    z0: f32,
+    z1: f32,
+    r0: f32,
+    r1: f32,
+    sides: u32,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+    let center_xy = Vec3::new(cx, cy, 0.0);
+
+    let ring0: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            Vec3::new(cx + r0 * a.cos(), cy + r0 * a.sin(), z0)
+        })
+        .collect();
+    let ring1: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            Vec3::new(cx + r1 * a.cos(), cy + r1 * a.sin(), z1)
+        })
+        .collect();
+
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let fu0 = u0 + (i as f32 / sides as f32) * (u1 - u0);
+        let fu1 = u0 + ((i + 1) as f32 / sides as f32) * (u1 - u0);
+        let mid = (ring0[i] + ring0[j] + ring1[i] + ring1[j]) * 0.25;
+        let out = Vec3::new(mid.x - center_xy.x, mid.y - center_xy.y, 0.0);
+        push_quad_outward(
+            verts, indices,
+            ring0[i], ring0[j], ring1[j], ring1[i],
+            [fu0, v1], [fu1, v1], [fu1, v0], [fu0, v0],
+            out, color, part_id,
+        );
+    }
+
+    // Tappo posteriore (z0, normale -Z)
+    let u_mid = (u0 + u1) * 0.5;
+    let v_mid = (v0 + v1) * 0.5;
+    let c0 = push_vertex(verts, Vec3::new(cx, cy, z0), Vec3::NEG_Z, [u_mid, v_mid], color, part_id);
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, ring0[i], Vec3::NEG_Z, [u0, v1], color, part_id);
+        let vj = push_vertex(verts, ring0[j], Vec3::NEG_Z, [u1, v1], color, part_id);
+        indices.extend_from_slice(&[c0, vj, vi]);
+    }
+
+    // Tappo anteriore (z1, normale +Z)
+    let c1 = push_vertex(verts, Vec3::new(cx, cy, z1), Vec3::Z, [u_mid, v_mid], color, part_id);
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, ring1[i], Vec3::Z, [u0, v0], color, part_id);
+        let vj = push_vertex(verts, ring1[j], Vec3::Z, [u1, v0], color, part_id);
+        indices.extend_from_slice(&[c1, vi, vj]);
+    }
+}
+
+/// Piccolo ugello verticale lungo Y (es. ugelli ventrali sotto lo scafo, senza fiamme).
+#[allow(clippy::too_many_arguments)]
+fn push_mini_cyl_y(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    cx: f32,
+    cz: f32,
+    y_bot: f32,
+    y_top: f32,
+    r_bot: f32,
+    r_top: f32,
+    sides: u32,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+    let bot: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            Vec3::new(cx + r_bot * a.cos(), y_bot, cz + r_bot * a.sin())
+        })
+        .collect();
+    let top: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            Vec3::new(cx + r_top * a.cos(), y_top, cz + r_top * a.sin())
+        })
+        .collect();
+
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let fu0 = u0 + (i as f32 / sides as f32) * (u1 - u0);
+        let fu1 = u0 + ((i + 1) as f32 / sides as f32) * (u1 - u0);
+        let mid = (bot[i] + bot[j] + top[i] + top[j]) * 0.25;
+        let out = Vec3::new(mid.x - cx, 0.0, mid.z - cz);
+        push_quad_outward(
+            verts, indices,
+            bot[i], bot[j], top[j], top[i],
+            [fu0, v1], [fu1, v1], [fu1, v0], [fu0, v0],
+            out, color, part_id,
+        );
+    }
+
+    let u_mid = (u0 + u1) * 0.5;
+    let v_mid = (v0 + v1) * 0.5;
+    let cb = push_vertex(verts, Vec3::new(cx, y_bot, cz), Vec3::NEG_Y, [u_mid, v_mid], color, part_id);
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, bot[i], Vec3::NEG_Y, [u0, v1], color, part_id);
+        let vj = push_vertex(verts, bot[j], Vec3::NEG_Y, [u1, v1], color, part_id);
+        // Da -Y, (cb, vi, vj) con a crescente in XZ guarda verso -Y: controlliamo con prodotto vettoriale
+        if (bot[i] - Vec3::new(cx, y_bot, cz))
+            .cross(bot[j] - Vec3::new(cx, y_bot, cz))
+            .y
+            < 0.0
+        {
+            indices.extend_from_slice(&[cb, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[cb, vj, vi]);
+        }
+    }
+}
+
+/// Costruisce un Caccia Alieno stilizzato e simmetrico ispirato a `immagini/caccia/caccia-alieno.jpg`,
+/// senza fiamme/getti dei propulsori (solo ugelli metallici puliti).
+/// - Orientamento: 1 unita = 1 metro, centro in (0,0,0), muso e armi lungo +Z, alto +Y.
+/// - 4 parti su singolo PNG (quadranti):
+///   0: Scafo corazzato verde oliva (Alto-SX)
+///   1: Piastra muso con sensori rosso/ambra (Alto-DX)
+///   2: Ali spioventi & pod motore con pinne (Basso-SX)
+///   3: Cannoni, prese anteriori e ugelli metallici senza fiamme (Basso-DX)
+fn build_alien_fighter() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let hull_col = [0.30, 0.38, 0.27, 1.0];
+    let sensor_col = [0.14, 0.16, 0.14, 1.0];
+    let wing_col = [0.34, 0.42, 0.30, 1.0];
+    let metal_col = [0.22, 0.25, 0.27, 1.0];
+
+    // --- PARTE 0: SCAFO CENTRALE SFACCETTATO (4 sezioni esagonali lungo Z, ordine CCW visto da +Z) ---
+    let make_hex = |z: f32, top_x: f32, top_y: f32, mid_x: f32, mid_y: f32, bot_x: f32, bot_y: f32| -> [Vec3; 6] {
+        [
+            Vec3::new(top_x, top_y, z),   // 0: Alto-DX
+            Vec3::new(-top_x, top_y, z),  // 1: Alto-SX
+            Vec3::new(-mid_x, mid_y, z),  // 2: Lato-SX
+            Vec3::new(-bot_x, bot_y, z),  // 3: Basso-SX
+            Vec3::new(bot_x, bot_y, z),   // 4: Basso-DX
+            Vec3::new(mid_x, mid_y, z),   // 5: Lato-DX
+        ]
+    };
+
+    let sections: [[Vec3; 6]; 4] = [
+        make_hex(-0.92, 0.22, 0.32, 0.42, 0.10, 0.26, -0.14), // coda
+        make_hex(-0.18, 0.34, 0.50, 0.66, 0.16, 0.44, -0.26), // dorso corazzato alto
+        make_hex(0.50, 0.26, 0.40, 0.56, 0.06, 0.34, -0.22),  // spalle frontali
+        make_hex(0.94, 0.18, 0.22, 0.32, -0.02, 0.20, -0.18), // cornice muso
+    ];
+    let v_stops = [0.46_f32, 0.31, 0.17, 0.04];
+
+    for si in 0..3 {
+        let rear = sections[si];
+        let front = sections[si + 1];
+        let vr = v_stops[si];
+        let vf = v_stops[si + 1];
+        let z_mid = (rear[0].z + front[0].z) * 0.5;
+        let hull_axis = Vec3::new(0.0, 0.06, z_mid);
+
+        for ei in 0..6 {
+            let ej = (ei + 1) % 6;
+            let u0 = 0.04 + (ei as f32 / 6.0) * 0.42;
+            let u1 = 0.04 + ((ei + 1) as f32 / 6.0) * 0.42;
+            let face_center = (rear[ei] + rear[ej] + front[ei] + front[ej]) * 0.25;
+            push_quad_outward(
+                &mut verts,
+                &mut indices,
+                rear[ei],
+                rear[ej],
+                front[ej],
+                front[ei],
+                [u0, vr],
+                [u1, vr],
+                [u1, vf],
+                [u0, vf],
+                face_center - hull_axis,
+                hull_col,
+                0,
+            );
+        }
+    }
+
+    // Chiusura posteriore dello scafo (z = -0.92, normale -Z)
+    let rear_sec = sections[0];
+    let rear_c = push_vertex(&mut verts, Vec3::new(0.0, 0.09, -0.92), Vec3::NEG_Z, [0.25, 0.42], hull_col, 0);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let vi = push_vertex(&mut verts, rear_sec[ei], Vec3::NEG_Z, [0.10, 0.44], hull_col, 0);
+        let vj = push_vertex(&mut verts, rear_sec[ej], Vec3::NEG_Z, [0.40, 0.44], hull_col, 0);
+        indices.extend_from_slice(&[rear_c, vj, vi]);
+    }
+
+    // --- PARTE 1: PIASTRA MUSO SCURA CON SENSORI ROSSO/AMBRA (Alto-DX) ---
+    let nose_back = sections[3];
+    let nose_front = make_hex(1.03, 0.14, 0.18, 0.25, -0.02, 0.15, -0.14);
+    let nose_axis = Vec3::new(0.0, 0.02, 0.98);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let mid = (nose_back[ei] + nose_back[ej] + nose_front[ei] + nose_front[ej]) * 0.25;
+        push_quad_outward(
+            &mut verts,
+            &mut indices,
+            nose_back[ei],
+            nose_back[ej],
+            nose_front[ej],
+            nose_front[ei],
+            [0.56, 0.44],
+            [0.94, 0.44],
+            [0.90, 0.08],
+            [0.60, 0.08],
+            mid - nose_axis,
+            sensor_col,
+            1,
+        );
+    }
+    // Faccia frontale dei sensori (+Z): mappa (x, y) direttamente sul quadrante Alto-DX
+    let nose_uv = |p: Vec3| -> [f32; 2] {
+        let u = 0.75 + (p.x / 0.28).clamp(-1.0, 1.0) * 0.19;
+        let v = 0.25 - ((p.y - 0.02) / 0.20).clamp(-1.0, 1.0) * 0.19;
+        [u, v]
+    };
+    let nc = push_vertex(&mut verts, Vec3::new(0.0, 0.02, 1.04), Vec3::Z, [0.75, 0.25], sensor_col, 1);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let vi = push_vertex(&mut verts, nose_front[ei], Vec3::Z, nose_uv(nose_front[ei]), sensor_col, 1);
+        let vj = push_vertex(&mut verts, nose_front[ej], Vec3::Z, nose_uv(nose_front[ej]), sensor_col, 1);
+        indices.extend_from_slice(&[nc, vi, vj]);
+    }
+
+    // --- PARTE 2: ALI SPIOVENTI + POD MOTORE SIMMETRICI + PINNE (Basso-SX) ---
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Ala principale inclinata verso il basso
+        let wing_corners = [
+            Vec3::new(sign * 0.50, 0.22, -0.36), // radice posteriore
+            Vec3::new(sign * 0.52, 0.20, 0.28),  // radice anteriore
+            Vec3::new(sign * 1.54, -0.30, 0.34), // punta anteriore
+            Vec3::new(sign * 1.50, -0.32, -0.08), // punta posteriore
+        ];
+        push_solid_slab(
+            &mut verts,
+            &mut indices,
+            wing_corners,
+            Vec3::new(0.0, 0.045, 0.0),
+            [0.04, 0.54],
+            [0.46, 0.96],
+            wing_col,
+            2,
+        );
+
+        // Piccola carenatura/spalla superiore alla radice dell'ala
+        let shoulder_corners = [
+            Vec3::new(sign * 0.38, 0.36, -0.32),
+            Vec3::new(sign * 0.38, 0.34, 0.22),
+            Vec3::new(sign * 0.88, 0.14, 0.14),
+            Vec3::new(sign * 0.84, 0.16, -0.28),
+        ];
+        push_solid_slab(
+            &mut verts,
+            &mut indices,
+            shoulder_corners,
+            Vec3::new(0.0, 0.035, 0.0),
+            [0.06, 0.06],
+            [0.44, 0.44],
+            hull_col,
+            0,
+        );
+
+        // Staffa/aletta verticale sotto la punta dell'ala
+        push_box_part(
+            &mut verts,
+            &mut indices,
+            Vec3::new(sign * 1.53, -0.40, 0.16),
+            Vec3::new(0.035, 0.09, 0.14),
+            [0.08, 0.60],
+            [0.42, 0.90],
+            wing_col,
+            2,
+        );
+
+        // Pod/gondola motore compatto sotto l'ala (simmetrico SX e DX)
+        push_mini_cyl_z(
+            &mut verts,
+            &mut indices,
+            sign * 0.88,
+            -0.24,
+            -0.44,
+            0.24,
+            0.15,
+            0.12,
+            6,
+            [0.06, 0.56],
+            [0.44, 0.94],
+            wing_col,
+            2,
+        );
+        // Ogiva anteriore del pod
+        push_mini_cyl_z(
+            &mut verts,
+            &mut indices,
+            sign * 0.88,
+            -0.24,
+            0.24,
+            0.38,
+            0.12,
+            0.05,
+            6,
+            [0.06, 0.56],
+            [0.44, 0.94],
+            wing_col,
+            2,
+        );
+
+        // Pinna ventrale inclinata sotto ciascun pod motore
+        let fin_corners = [
+            Vec3::new(sign * 0.88, -0.32, -0.05),
+            Vec3::new(sign * 0.88, -0.32, -0.40),
+            Vec3::new(sign * 1.06, -0.58, -0.52),
+            Vec3::new(sign * 1.04, -0.56, -0.26),
+        ];
+        push_solid_slab(
+            &mut verts,
+            &mut indices,
+            fin_corners,
+            Vec3::new(0.02, 0.0, 0.0),
+            [0.08, 0.58],
+            [0.42, 0.92],
+            wing_col,
+            2,
+        );
+    }
+
+    // --- PARTE 3: ARMI, PRESE FRONTALI & UGELLI METALLICI PULITI (Basso-DX, SENZA FIAMME) ---
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Cannone lungo sulla punta dell'ala
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 1.54, -0.33, 0.22, 0.94, 0.036, 0.022, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Cannoncino interno vicino alla radice alare
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.64, -0.04, 0.30, 0.90, 0.038, 0.024, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Due tamburi/prese anteriori sotto il muso (dettaglio iconico della foto)
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.24, -0.17, 0.54, 0.92, 0.105, 0.095, 6,
+            [0.56, 0.56], [0.94, 0.94], metal_col, 3,
+        );
+        // Ugello propulsore posteriore principale dello scafo (senza getto!)
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.22, 0.08, -1.08, -0.88, 0.12, 0.145, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Ugello posteriore del pod motore sotto l'ala (senza getto!)
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.88, -0.24, -0.56, -0.42, 0.105, 0.13, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Piccolo ugello ventrale di sollevamento sotto la pancia (senza getto!)
+        push_mini_cyl_y(
+            &mut verts, &mut indices,
+            sign * 0.22, -0.16, -0.34, -0.22, 0.08, 0.068, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Scafo (Alto-SX)".to_string(),
+                ui_color: [145, 205, 130],
+            },
+            PartInfo {
+                id: 1,
+                name: "Muso Sensori (Alto-DX)".to_string(),
+                ui_color: [255, 115, 95],
+            },
+            PartInfo {
+                id: 2,
+                name: "Ali & Pod (Basso-SX)".to_string(),
+                ui_color: [120, 220, 175],
+            },
+            PartInfo {
+                id: 3,
+                name: "Armi & Ugelli (Basso-DX)".to_string(),
+                ui_color: [155, 185, 225],
+            },
+        ],
+    }
+}
+
+//--------------------------------------
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//blk
+//--------------------------------------
+/// Parallelepipedo pieno ultra-semplice (1 unita = 1 metro):
+/// - Lunghezza 2.0 m lungo +Z (da z = 0.0 a z = 2.0)
+/// - Larghezza 0.3 m lungo X (da -0.15 a +0.15)
+/// - Altezza   0.1 m lungo Y (da -0.05 a +0.05)
+/// - 24 vertici, 12 triangoli, 6 colori esatti mappati su griglia 3x2:
+///   Sopra #550000ff, Destra #005500ff, Sotto #000055ff, Sinistra #555500ff,
+///   Retro #404040ff, Fronte #606060ff.
+fn build_beam_2m() -> MeshData {
+    let mut verts = Vec::with_capacity(24);
+    let mut indices = Vec::with_capacity(36);
+
+    let hx = 0.15_f32; // larghezza totale 0.3 m
+    let hy = 0.05_f32; // altezza totale 0.1 m
+    let z0 = 0.0_f32;  // estremita posteriore (pivot)
+    let z1 = 2.0_f32;  // estremita anteriore (lunghezza 2.0 m)
+
+    let tile = |col: u32, row: u32| -> ([f32; 2], [f32; 2]) {
+        let u0 = col as f32 / 3.0 + 0.02;
+        let u1 = (col + 1) as f32 / 3.0 - 0.02;
+        let v0 = row as f32 / 2.0 + 0.03;
+        let v1 = (row + 1) as f32 / 2.0 - 0.03;
+        ([u0, v0], [u1, v1])
+    };
+
+    let c = |r: u8, g: u8, b: u8| -> [f32; 4] {
+        [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+    };
+
+    let faces = [
+        // 0: Lato Sopra (+Y) -> #550000ff -> col 0, row 0
+        (
+            Vec3::new(-hx, hy, z1),
+            Vec3::new(hx, hy, z1),
+            Vec3::new(hx, hy, z0),
+            Vec3::new(-hx, hy, z0),
+            tile(0, 0),
+            c(0x55, 0x00, 0x00),
+            0u32,
+        ),
+        // 1: Lato Destra (+X) -> #005500ff -> col 1, row 0
+        (
+            Vec3::new(hx, -hy, z1),
+            Vec3::new(hx, -hy, z0),
+            Vec3::new(hx, hy, z0),
+            Vec3::new(hx, hy, z1),
+            tile(1, 0),
+            c(0x00, 0x55, 0x00),
+            1u32,
+        ),
+        // 2: Lato Sotto (-Y) -> #000055ff -> col 2, row 0
+        (
+            Vec3::new(-hx, -hy, z0),
+            Vec3::new(hx, -hy, z0),
+            Vec3::new(hx, -hy, z1),
+            Vec3::new(-hx, -hy, z1),
+            tile(2, 0),
+            c(0x00, 0x00, 0x55),
+            2u32,
+        ),
+        // 3: Lato Sinistra (-X) -> #555500ff -> col 0, row 1
+        (
+            Vec3::new(-hx, -hy, z0),
+            Vec3::new(-hx, -hy, z1),
+            Vec3::new(-hx, hy, z1),
+            Vec3::new(-hx, hy, z0),
+            tile(0, 1),
+            c(0x55, 0x55, 0x00),
+            3u32,
+        ),
+        // 4: Estremita Retro (-Z, z = 0.0) -> #404040ff -> col 1, row 1
+        (
+            Vec3::new(hx, -hy, z0),
+            Vec3::new(-hx, -hy, z0),
+            Vec3::new(-hx, hy, z0),
+            Vec3::new(hx, hy, z0),
+            tile(1, 1),
+            c(0x40, 0x40, 0x40),
+            4u32,
+        ),
+        // 5: Estremita Fronte (+Z, z = 2.0) -> #606060ff -> col 2, row 1
+        (
+            Vec3::new(-hx, -hy, z1),
+            Vec3::new(hx, -hy, z1),
+            Vec3::new(hx, hy, z1),
+            Vec3::new(-hx, hy, z1),
+            tile(2, 1),
+            c(0x60, 0x60, 0x60),
+            5u32,
+        ),
+    ];
+
+    for (p0, p1, p2, p3, (uv_min, uv_max), col, pid) in faces {
+        push_quad(
+            &mut verts,
+            &mut indices,
+            p0,
+            p1,
+            p2,
+            p3,
+            [uv_min[0], uv_max[1]],
+            [uv_max[0], uv_max[1]],
+            [uv_max[0], uv_min[1]],
+            [uv_min[0], uv_min[1]],
+            col,
+            pid,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo { id: 0, name: "Sopra (+Y) #550000".to_string(), ui_color: [220, 80, 80] },
+            PartInfo { id: 1, name: "Destra (+X) #005500".to_string(), ui_color: [80, 210, 95] },
+            PartInfo { id: 2, name: "Sotto (-Y) #000055".to_string(), ui_color: [95, 130, 245] },
+            PartInfo { id: 3, name: "Sinistra (-X) #555500".to_string(), ui_color: [225, 220, 85] },
+            PartInfo { id: 4, name: "Retro (-Z) #404040".to_string(), ui_color: [145, 145, 145] },
+            PartInfo { id: 5, name: "Fronte (+Z) #606060".to_string(), ui_color: [200, 200, 200] },
+        ],
+    }
+}
+
+//--------------------------------------
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//blk
+//--------------------------------------
+/// Esempio didattico ultra-semplice: un semplice 'tubo del gas' fatto di 1 solo cilindro lungo +Z.
+/// Con 8 lati produce appena 32 triangoli:
+/// - Parte 0: Parete del tubo (1 anello dietro a z=0 + 1 anello davanti a z=length -> 2*N triangoli)
+/// - Parte 1: Tappo posteriore (z=0, normale -Z -> N triangoli a ventaglio)
+/// - Parte 2: Bocca anteriore (z=length, normale +Z -> N triangoli a ventaglio)
+fn build_gas_pipe(segments: u32, params: LaserTubeParams) -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let len = params.length.clamp(0.5, 4.0);
+    let r = params.radius.clamp(0.06, 0.60);
+    let stride = segments + 1;
+
+    let wall_col = [0.62, 0.65, 0.68, 1.0];
+    let back_col = [0.35, 0.37, 0.40, 1.0];
+    let front_col = [0.18, 0.20, 0.23, 1.0];
+
+    // 1. PARETE LATERALE: due soli anelli (z=0 dietro, z=len davanti)
+    let wall_base = verts.len() as u32;
+    for (ring_idx, z) in [0.0_f32, len].iter().enumerate() {
+        let v = if ring_idx == 0 { 0.96 } else { 0.04 };
+        for si in 0..=segments {
+            let frac = si as f32 / segments as f32;
+            let theta = frac * TAU;
+            let (ct, st) = (theta.cos(), theta.sin());
+            let pos = Vec3::new(r * ct, r * st, *z);
+            let normal = Vec3::new(ct, st, 0.0);
+            let u = 0.04 + frac * 0.42;
+            push_vertex(&mut verts, pos, normal, [u, v], wall_col, 0);
+        }
+    }
+    for si in 0..segments {
+        let a = wall_base + si;
+        let b = a + 1;
+        let c = a + stride + 1;
+        let d = a + stride;
+        indices.extend_from_slice(&[a, b, c, a, c, d]);
+    }
+
+    // 2. TAPPO POSTERIORE (z = 0, guarda verso -Z) -> Alto-DX del PNG
+    let rear_center = push_vertex(&mut verts, Vec3::ZERO, Vec3::NEG_Z, [0.75, 0.25], back_col, 1);
+    let rear_ring = verts.len() as u32;
+    for si in 0..=segments {
+        let theta = (si as f32 / segments as f32) * TAU;
+        let (ct, st) = (theta.cos(), theta.sin());
+        push_vertex(
+            &mut verts,
+            Vec3::new(r * ct, r * st, 0.0),
+            Vec3::NEG_Z,
+            [0.75 + 0.20 * ct, 0.25 + 0.20 * st],
+            back_col,
+            1,
+        );
+    }
+    for si in 0..segments {
+        indices.extend_from_slice(&[rear_center, rear_ring + si + 1, rear_ring + si]);
+    }
+
+    // 3. BOCCA ANTERIORE (z = len, guarda verso +Z) -> Basso-DX del PNG
+    let front_center = push_vertex(
+        &mut verts,
+        Vec3::new(0.0, 0.0, len),
+        Vec3::Z,
+        [0.75, 0.75],
+        front_col,
+        2,
+    );
+    let front_ring = verts.len() as u32;
+    for si in 0..=segments {
+        let theta = (si as f32 / segments as f32) * TAU;
+        let (ct, st) = (theta.cos(), theta.sin());
+        push_vertex(
+            &mut verts,
+            Vec3::new(r * ct, r * st, len),
+            Vec3::Z,
+            [0.75 + 0.20 * ct, 0.75 + 0.20 * st],
+            front_col,
+            2,
+        );
+    }
+    for si in 0..segments {
+        indices.extend_from_slice(&[front_center, front_ring + si, front_ring + si + 1]);
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Parete Tubo (Sinistra)".to_string(),
+                ui_color: [165, 205, 240],
+            },
+            PartInfo {
+                id: 1,
+                name: "Tappo Retro (Alto-DX)".to_string(),
+                ui_color: [240, 195, 110],
+            },
+            PartInfo {
+                id: 2,
+                name: "Bocca Fronte (Basso-DX)".to_string(),
+                ui_color: [120, 235, 185],
+            },
+        ],
+    }
+}
+
+//--------------------------------------
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//blk
+//--------------------------------------
+/// Costruisce un minimalissimo 'tubo spara laser' pronto per altri programmi (es. RUST-JOYSTICK):
+/// - Asse centrale lungo +Z (pivot posteriore in (0, 0, 0), bocca laser in (0, 0, length))
+/// - Parte 0: Canna metallica + culatta + slitta superiore +Y (meta sinistra PNG)
+/// - Parte 1: Anelli emettitori di energia (quadrante Alto-DX PNG)
+/// - Parte 2: Lente emettitore laser frontale (quadrante Basso-DX PNG)
+fn build_laser_tube(segments: u32, params: LaserTubeParams) -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let len = params.length.clamp(0.5, 4.0);
+    let r = params.radius.clamp(0.06, 0.60);
+    let stride = segments + 1;
+
+    let barrel_col = [0.34, 0.42, 0.52, 1.0];
+    let ring_col = [0.16, 0.88, 0.96, 1.0];
+    let lens_col = [0.65, 0.98, 1.00, 1.0];
+
+    // Helper: rivoluzione attorno all'asse +Z (da z posteriore a z anteriore).
+    // Con x = rad*cos(theta), y = rad*sin(theta) e theta crescente, (a, b, c) punta verso l'esterno.
+    let push_z_lathe = |verts: &mut Vec<TexturedVertex>,
+                        indices: &mut Vec<u32>,
+                        profile: &[(f32, f32, f32)],
+                        uv_u_range: (f32, f32),
+                        uv_v_range: (f32, f32),
+                        color: [f32; 4],
+                        part_id: u32| {
+        let rings = profile.len();
+        let base = verts.len() as u32;
+        for (ri, &(rad, z, v_norm)) in profile.iter().enumerate() {
+            let (r_prev, z_prev, _) = profile[ri.saturating_sub(1)];
+            let (r_next, z_next, _) = profile[(ri + 1).min(rings - 1)];
+            let dr = r_next - r_prev;
+            let dz = z_next - z_prev;
+            let n_len = (dz * dz + dr * dr).sqrt().max(0.0001);
+            let nr = dz / n_len;
+            let nz = -dr / n_len;
+
+            for si in 0..=segments {
+                let frac = si as f32 / segments as f32;
+                let theta = frac * TAU;
+                let ct = theta.cos();
+                let st = theta.sin();
+                let pos = Vec3::new(rad * ct, rad * st, z);
+                let normal = Vec3::new(nr * ct, nr * st, nz).normalize_or_zero();
+                let u = uv_u_range.0 + frac * (uv_u_range.1 - uv_u_range.0);
+                let v = uv_v_range.0 + v_norm * (uv_v_range.1 - uv_v_range.0);
+                push_vertex(verts, pos, normal, [u, v], color, part_id);
+            }
+        }
+        for ri in 0..(rings - 1) as u32 {
+            for si in 0..segments {
+                let a = base + ri * stride + si;
+                let b = a + 1;
+                let c = a + stride + 1;
+                let d = a + stride;
+                indices.extend_from_slice(&[a, b, c, a, c, d]);
+            }
+        }
+    };
+
+    // --- PARTE 0: CANNA PRINCIPALE + CULATTA + BOCCA INCASSATA ---
+    let barrel_profile: [(f32, f32, f32); 11] = [
+        (1.28 * r, 0.00 * len, 1.00), // bordo posteriore culatta
+        (1.28 * r, 0.24 * len, 0.76), // corpo culatta
+        (1.00 * r, 0.28 * len, 0.71), // raccordo canna
+        (1.00 * r, 0.78 * len, 0.24), // canna principale
+        (0.96 * r, 0.81 * len, 0.21), // leggero collo
+        (1.12 * r, 0.84 * len, 0.17), // collare frontale
+        (1.12 * r, 0.95 * len, 0.06), // fascia frontale
+        (0.95 * r, 1.00 * len, 0.02), // bordo bocca esterna
+        (0.66 * r, 1.00 * len, 0.01), // labbro interno bocca
+        (0.62 * r, 0.94 * len, 0.00), // fondo sede lente
+        (0.60 * r, 0.94 * len, 0.00), // aggancio lente
+    ];
+    push_z_lathe(
+        &mut verts,
+        &mut indices,
+        &barrel_profile,
+        (0.04, 0.46),
+        (0.04, 0.96),
+        barrel_col,
+        0,
+    );
+
+    // Tappo posteriore chiuso a z = 0 (normale -Z)
+    let rear_r = 1.28 * r;
+    let rear_center = push_vertex(
+        &mut verts,
+        Vec3::ZERO,
+        Vec3::NEG_Z,
+        [0.25, 0.92],
+        barrel_col,
+        0,
+    );
+    let rear_ring = verts.len() as u32;
+    for si in 0..=segments {
+        let frac = si as f32 / segments as f32;
+        let theta = frac * TAU;
+        let pos = Vec3::new(rear_r * theta.cos(), rear_r * theta.sin(), 0.0);
+        push_vertex(
+            &mut verts,
+            pos,
+            Vec3::NEG_Z,
+            [0.04 + frac * 0.42, 0.96],
+            barrel_col,
+            0,
+        );
+    }
+    for si in 0..segments {
+        indices.extend_from_slice(&[rear_center, rear_ring + si + 1, rear_ring + si]);
+    }
+
+    // Minimalissima slitta/mirino superiore (+Y) sulla culatta per riconoscere subito l'alto
+    push_box_part(
+        &mut verts,
+        &mut indices,
+        Vec3::new(0.0, 1.32 * r, 0.14 * len),
+        Vec3::new(0.24 * r, 0.14 * r, 0.11 * len),
+        [0.08, 0.72],
+        [0.42, 0.92],
+        barrel_col,
+        0,
+    );
+
+    // --- PARTE 1: DUE ANELLI EMETTITORI DI ENERGIA (Alto-DX) ---
+    let ring_rear: [(f32, f32, f32); 4] = [
+        (1.01 * r, 0.32 * len, 1.00),
+        (1.13 * r, 0.335 * len, 0.70),
+        (1.13 * r, 0.385 * len, 0.30),
+        (1.01 * r, 0.40 * len, 0.00),
+    ];
+    push_z_lathe(
+        &mut verts,
+        &mut indices,
+        &ring_rear,
+        (0.54, 0.96),
+        (0.04, 0.46),
+        ring_col,
+        1,
+    );
+
+    let ring_front: [(f32, f32, f32); 4] = [
+        (1.12 * r, 0.855 * len, 1.00),
+        (1.22 * r, 0.870 * len, 0.70),
+        (1.22 * r, 0.925 * len, 0.30),
+        (1.12 * r, 0.940 * len, 0.00),
+    ];
+    push_z_lathe(
+        &mut verts,
+        &mut indices,
+        &ring_front,
+        (0.54, 0.96),
+        (0.04, 0.46),
+        ring_col,
+        1,
+    );
+
+    // --- PARTE 2: LENTE LASER FRONTALE (Basso-DX, disco radiale a centro 0.75, 0.75) ---
+    let lens_z_edge = 0.945 * len;
+    let lens_z_tip = 0.985 * len;
+    let lens_r = 0.63 * r;
+    let lens_center = push_vertex(
+        &mut verts,
+        Vec3::new(0.0, 0.0, lens_z_tip),
+        Vec3::Z,
+        [0.75, 0.75],
+        lens_col,
+        2,
+    );
+    let lens_ring = verts.len() as u32;
+    for si in 0..=segments {
+        let frac = si as f32 / segments as f32;
+        let theta = frac * TAU;
+        let ct = theta.cos();
+        let st = theta.sin();
+        let pos = Vec3::new(lens_r * ct, lens_r * st, lens_z_edge);
+        let normal = Vec3::new(0.18 * ct, 0.18 * st, 0.98).normalize();
+        let u = 0.75 + 0.21 * ct;
+        let v = 0.75 + 0.21 * st;
+        push_vertex(&mut verts, pos, normal, [u, v], lens_col, 2);
+    }
+    for si in 0..segments {
+        indices.extend_from_slice(&[lens_center, lens_ring + si, lens_ring + si + 1]);
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Canna (Sinistra)".to_string(),
+                ui_color: [130, 185, 245],
+            },
+            PartInfo {
+                id: 1,
+                name: "Anelli Energia (Alto-DX)".to_string(),
+                ui_color: [65, 240, 255],
+            },
+            PartInfo {
+                id: 2,
+                name: "Lente Laser (Basso-DX)".to_string(),
+                ui_color: [170, 255, 210],
+            },
+        ],
     }
 }
 
@@ -322,6 +1344,451 @@ fn push_box_part(
 //
 //blk
 //--------------------------------------
+/// Costruisce una Sonda Aliena compatta, stilizzata e simmetrica ispirata a
+/// `immagini/sonda/sonda-aliena.jpg`, senza fiamme/getti dei propulsori (solo 3 ugelli ventrali puliti).
+/// - Orientamento: 1 unita = 1 metro, centro in (0,0,0), muso e cannoncini lungo +Z, alto +Y.
+/// - 4 parti su singolo PNG (quadranti):
+///   0: Scafo compatto stealth grigio-argento (Alto-SX)
+///   1: Piastra muso scura con sensori rosso/ambra (Alto-DX)
+///   2: Alette stabilizzatrici corte laterali (Basso-SX)
+///   3: Cannoncini laterali, 2 tamburi frontali e 3 ugelli ventrali senza fiamme (Basso-DX)
+fn build_alien_probe() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let hull_col = [0.46, 0.50, 0.55, 1.0];
+    let sensor_col = [0.12, 0.13, 0.15, 1.0];
+    let fin_col = [0.36, 0.40, 0.46, 1.0];
+    let metal_col = [0.24, 0.27, 0.31, 1.0];
+
+    let make_hex = |z: f32, top_x: f32, top_y: f32, mid_x: f32, mid_y: f32, bot_x: f32, bot_y: f32| -> [Vec3; 6] {
+        [
+            Vec3::new(top_x, top_y, z),   // 0: Alto-DX
+            Vec3::new(-top_x, top_y, z),  // 1: Alto-SX
+            Vec3::new(-mid_x, mid_y, z),  // 2: Lato-SX
+            Vec3::new(-bot_x, bot_y, z),  // 3: Basso-SX
+            Vec3::new(bot_x, bot_y, z),   // 4: Basso-DX
+            Vec3::new(mid_x, mid_y, z),   // 5: Lato-DX
+        ]
+    };
+
+    // --- PARTE 0: SCAFO COMPATTO BOMBATO SFACCETTATO (4 sezioni esagonali lungo Z) ---
+    let sections: [[Vec3; 6]; 4] = [
+        make_hex(-0.78, 0.24, 0.30, 0.44, 0.08, 0.28, -0.18), // coda compatta
+        make_hex(-0.16, 0.38, 0.52, 0.70, 0.14, 0.48, -0.32), // guscio centrale robusto
+        make_hex(0.46, 0.28, 0.42, 0.58, 0.06, 0.38, -0.26),  // spalle anteriori
+        make_hex(0.86, 0.19, 0.23, 0.34, -0.02, 0.22, -0.20), // cornice muso
+    ];
+    let v_stops = [0.46_f32, 0.31, 0.17, 0.04];
+
+    for si in 0..3 {
+        let rear = sections[si];
+        let front = sections[si + 1];
+        let vr = v_stops[si];
+        let vf = v_stops[si + 1];
+        let z_mid = (rear[0].z + front[0].z) * 0.5;
+        let hull_axis = Vec3::new(0.0, 0.06, z_mid);
+
+        for ei in 0..6 {
+            let ej = (ei + 1) % 6;
+            let u0 = 0.04 + (ei as f32 / 6.0) * 0.42;
+            let u1 = 0.04 + ((ei + 1) as f32 / 6.0) * 0.42;
+            let face_center = (rear[ei] + rear[ej] + front[ei] + front[ej]) * 0.25;
+            push_quad_outward(
+                &mut verts,
+                &mut indices,
+                rear[ei],
+                rear[ej],
+                front[ej],
+                front[ei],
+                [u0, vr],
+                [u1, vr],
+                [u1, vf],
+                [u0, vf],
+                face_center - hull_axis,
+                hull_col,
+                0,
+            );
+        }
+    }
+
+    // Chiusura posteriore compatta a z = -0.78
+    let rear_sec = sections[0];
+    let rear_c = push_vertex(&mut verts, Vec3::new(0.0, 0.06, -0.78), Vec3::NEG_Z, [0.25, 0.42], hull_col, 0);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let vi = push_vertex(&mut verts, rear_sec[ei], Vec3::NEG_Z, [0.10, 0.44], hull_col, 0);
+        let vj = push_vertex(&mut verts, rear_sec[ej], Vec3::NEG_Z, [0.40, 0.44], hull_col, 0);
+        indices.extend_from_slice(&[rear_c, vj, vi]);
+    }
+
+    // --- PARTE 1: PIASTRA MUSO SCURA CON SENSORI ROSSO/AMBRA (Alto-DX) ---
+    let nose_back = sections[3];
+    let nose_front = make_hex(0.95, 0.15, 0.18, 0.26, -0.02, 0.16, -0.15);
+    let nose_axis = Vec3::new(0.0, 0.02, 0.90);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let mid = (nose_back[ei] + nose_back[ej] + nose_front[ei] + nose_front[ej]) * 0.25;
+        push_quad_outward(
+            &mut verts,
+            &mut indices,
+            nose_back[ei],
+            nose_back[ej],
+            nose_front[ej],
+            nose_front[ei],
+            [0.56, 0.44],
+            [0.94, 0.44],
+            [0.90, 0.08],
+            [0.60, 0.08],
+            mid - nose_axis,
+            sensor_col,
+            1,
+        );
+    }
+    let nose_uv = |p: Vec3| -> [f32; 2] {
+        let u = 0.75 + (p.x / 0.28).clamp(-1.0, 1.0) * 0.19;
+        let v = 0.25 - ((p.y - 0.02) / 0.20).clamp(-1.0, 1.0) * 0.19;
+        [u, v]
+    };
+    let nc = push_vertex(&mut verts, Vec3::new(0.0, 0.02, 0.96), Vec3::Z, [0.75, 0.25], sensor_col, 1);
+    for ei in 0..6 {
+        let ej = (ei + 1) % 6;
+        let vi = push_vertex(&mut verts, nose_front[ei], Vec3::Z, nose_uv(nose_front[ei]), sensor_col, 1);
+        let vj = push_vertex(&mut verts, nose_front[ej], Vec3::Z, nose_uv(nose_front[ej]), sensor_col, 1);
+        indices.extend_from_slice(&[nc, vi, vj]);
+    }
+
+    // --- PARTE 2: DUE ALETTE STABILIZZATRICI CORTE E ORIZZONTALI (Basso-SX) ---
+    for sign in [-1.0_f32, 1.0_f32] {
+        let stub_wing = [
+            Vec3::new(sign * 0.54, 0.20, -0.34), // radice posteriore
+            Vec3::new(sign * 0.54, 0.18, 0.20),  // radice anteriore
+            Vec3::new(sign * 1.18, 0.10, 0.04),  // punta anteriore corta e affusolata
+            Vec3::new(sign * 1.14, 0.10, -0.18), // punta posteriore
+        ];
+        push_solid_slab(
+            &mut verts,
+            &mut indices,
+            stub_wing,
+            Vec3::new(0.0, 0.04, 0.0),
+            [0.04, 0.54],
+            [0.46, 0.96],
+            fin_col,
+            2,
+        );
+    }
+
+    // --- PARTE 3: CANNONCINI LATERALI, 2 TAMBURI FRONTALI & 3 UGELLI VENTRALI (Basso-DX, SENZA FIAMME) ---
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Supporto/pod compatto del cannoncino subito sotto l'aletta corta
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.72, 0.02, -0.16, 0.24, 0.075, 0.068, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Canna frontale del cannoncino
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.72, 0.02, 0.24, 0.78, 0.036, 0.022, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+        // Due tamburi/sensori cilindrici bassi sotto il muso
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sign * 0.25, -0.19, 0.48, 0.84, 0.105, 0.095, 6,
+            [0.56, 0.56], [0.94, 0.94], metal_col, 3,
+        );
+        // Due ugelli ventrali laterali di sostentamento (senza getti!)
+        push_mini_cyl_y(
+            &mut verts, &mut indices,
+            sign * 0.24, -0.10, -0.44, -0.26, 0.095, 0.078, 6,
+            [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+        );
+    }
+    // Terzo ugello ventrale centrale posteriore (configurazione a 3 ugelli come nella foto, senza fiamme!)
+    push_mini_cyl_y(
+        &mut verts, &mut indices,
+        0.0, -0.34, -0.42, -0.24, 0.095, 0.078, 6,
+        [0.54, 0.54], [0.96, 0.96], metal_col, 3,
+    );
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Scafo Stealth (Alto-SX)".to_string(),
+                ui_color: [175, 195, 220],
+            },
+            PartInfo {
+                id: 1,
+                name: "Muso Sensori (Alto-DX)".to_string(),
+                ui_color: [255, 115, 95],
+            },
+            PartInfo {
+                id: 2,
+                name: "Alette Corte (Basso-SX)".to_string(),
+                ui_color: [145, 185, 210],
+            },
+            PartInfo {
+                id: 3,
+                name: "Cannoni & 3 Ugelli (Basso-DX)".to_string(),
+                ui_color: [190, 210, 235],
+            },
+        ],
+    }
+}
+
+/// Costruisce un Corazzato Alieno massiccio, stilizzato e simmetrico ispirato a
+/// `immagini/corazzato/corazzato-alieno.jpg`, senza fiamme/getti dei propulsori
+/// (solo la batteria dei 6 ugelli metallici posteriori puliti).
+/// - Orientamento: 1 unita = 1 metro, centro in (0,0,0), prua verso +Z, poppa 6 motori verso -Z, alto +Y.
+/// - 4 parti su singolo PNG (quadranti):
+///   0: Scafo corazzato ottagonale blu-acciaio a 2 gradini + sovrastrutture (Alto-SX)
+///   1: Trincee laterali illuminate & piastra prua con luci ambra/rosse (Alto-DX)
+///   2: Torrette dorsali/ventrali + batterie laterali corazzate con cannoni doppi (Basso-SX)
+///   3: Batteria di 6 ugelli posteriori puliti (4 grandi + 2 centrali, senza fiamme) (Basso-DX)
+fn build_alien_cruiser() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let hull_col = [0.27, 0.35, 0.45, 1.0];
+    let trench_col = [0.12, 0.16, 0.22, 1.0];
+    let turret_col = [0.34, 0.41, 0.50, 1.0];
+    let nozzle_col = [0.22, 0.25, 0.29, 1.0];
+
+    // Sezione ottagonale smussata (8 punti CCW visti da +Z)
+    let make_oct = |z: f32, wx: f32, hy: f32, bevel_x: f32, bevel_y: f32| -> [Vec3; 8] {
+        [
+            Vec3::new(wx - bevel_x, hy, z),    // 0: Top-R
+            Vec3::new(-(wx - bevel_x), hy, z), // 1: Top-L
+            Vec3::new(-wx, hy - bevel_y, z),   // 2: Upper-L
+            Vec3::new(-wx, -(hy - bevel_y), z),// 3: Lower-L
+            Vec3::new(-(wx - bevel_x), -hy, z),// 4: Bot-L
+            Vec3::new(wx - bevel_x, -hy, z),   // 5: Bot-R
+            Vec3::new(wx, -(hy - bevel_y), z), // 6: Lower-R
+            Vec3::new(wx, hy - bevel_y, z),    // 7: Upper-R
+        ]
+    };
+
+    // --- PARTE 0: SCAFO OTTAGONALE A 2 GRADINI (POPPA MASSICCIA -> PRUA SNELLA) ---
+    let sections: [[Vec3; 8]; 6] = [
+        make_oct(-1.96, 0.46, 0.58, 0.14, 0.14), // 0: cornice poppa motori
+        make_oct(-1.62, 0.52, 0.64, 0.16, 0.16), // 1: blocco poppa massimo
+        make_oct(-0.28, 0.50, 0.60, 0.15, 0.15), // 2: fine blocco poppa
+        make_oct(0.06, 0.40, 0.46, 0.12, 0.12),  // 3: gradino verso la prua
+        make_oct(1.88, 0.36, 0.42, 0.11, 0.11),  // 4: prua lunga corazzata
+        make_oct(2.08, 0.26, 0.30, 0.08, 0.08),  // 5: smusso muso frontale
+    ];
+    let v_stops = [0.46_f32, 0.38, 0.26, 0.20, 0.08, 0.04];
+
+    for si in 0..5 {
+        let rear = sections[si];
+        let front = sections[si + 1];
+        let vr = v_stops[si];
+        let vf = v_stops[si + 1];
+        let z_mid = (rear[0].z + front[0].z) * 0.5;
+        let axis = Vec3::new(0.0, 0.0, z_mid);
+
+        for ei in 0..8 {
+            let ej = (ei + 1) % 8;
+            let u0 = 0.04 + (ei as f32 / 8.0) * 0.42;
+            let u1 = 0.04 + ((ei + 1) as f32 / 8.0) * 0.42;
+            let face_center = (rear[ei] + rear[ej] + front[ei] + front[ej]) * 0.25;
+            push_quad_outward(
+                &mut verts,
+                &mut indices,
+                rear[ei],
+                rear[ej],
+                front[ej],
+                front[ei],
+                [u0, vr],
+                [u1, vr],
+                [u1, vf],
+                [u0, vf],
+                face_center - axis,
+                hull_col,
+                0,
+            );
+        }
+    }
+
+    // Paratia posteriore piana a z = -1.96 (su cui poggiano i 6 ugelli)
+    let rear_sec = sections[0];
+    let rear_c = push_vertex(&mut verts, Vec3::new(0.0, 0.0, -1.96), Vec3::NEG_Z, [0.25, 0.40], nozzle_col, 3);
+    for ei in 0..8 {
+        let ej = (ei + 1) % 8;
+        let vi = push_vertex(&mut verts, rear_sec[ei], Vec3::NEG_Z, [0.58, 0.58], nozzle_col, 3);
+        let vj = push_vertex(&mut verts, rear_sec[ej], Vec3::NEG_Z, [0.92, 0.92], nozzle_col, 3);
+        indices.extend_from_slice(&[rear_c, vj, vi]);
+    }
+
+    // Rinforzi corazzati laterali inferiori (stile nervature pesanti nella parte centrale)
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Nervature corazzate ventrali-laterali sul blocco centrale
+        for z_rib in [-0.72_f32, -0.46_f32] {
+            push_box_part(
+                &mut verts, &mut indices,
+                Vec3::new(sign * 0.48, -0.34, z_rib),
+                Vec3::new(0.08, 0.20, 0.07),
+                [0.08, 0.08], [0.42, 0.42],
+                hull_col, 0,
+            );
+        }
+        // Carena/sporgenza corazzata della baia centrale inferiore
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.46, -0.30, 0.02),
+            Vec3::new(0.07, 0.16, 0.30),
+            [0.08, 0.10], [0.42, 0.42],
+            hull_col, 0,
+        );
+    }
+
+    // Sovrastruttura / ponte di comando sul dorso posteriore + 2 antenne sottili
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.68, -1.16),
+        Vec3::new(0.22, 0.09, 0.34),
+        [0.08, 0.08], [0.42, 0.40],
+        hull_col, 0,
+    );
+    for sign in [-1.0_f32, 1.0_f32] {
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.08, 0.88, -1.26),
+            Vec3::new(0.015, 0.14, 0.015),
+            [0.10, 0.60], [0.20, 0.70],
+            turret_col, 2,
+        );
+    }
+
+    // --- PARTE 1: TRINCEE LATERALI ILLUMINATE & PIASTRA FRONTALE PRUA (Alto-DX) ---
+    for sign in [-1.0_f32, 1.0_f32] {
+        // Fascia trincea scura con file di luci ambra/rosse lungo i fianchi della prua
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.39, 0.0, 0.96),
+            Vec3::new(0.035, 0.11, 0.82),
+            [0.54, 0.06], [0.96, 0.44],
+            trench_col, 1,
+        );
+        // Fascia luci secondaria sul blocco poppiero
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.515, 0.02, -0.78),
+            Vec3::new(0.025, 0.12, 0.42),
+            [0.56, 0.08], [0.94, 0.42],
+            trench_col, 1,
+        );
+    }
+
+    // Faccia frontale della prua (+Z a z = 2.08)
+    let front_sec = sections[5];
+    let bow_uv = |p: Vec3| -> [f32; 2] {
+        let u = 0.75 + (p.x / 0.28).clamp(-1.0, 1.0) * 0.19;
+        let v = 0.25 - (p.y / 0.32).clamp(-1.0, 1.0) * 0.19;
+        [u, v]
+    };
+    let bow_c = push_vertex(&mut verts, Vec3::new(0.0, 0.0, 2.08), Vec3::Z, [0.75, 0.25], trench_col, 1);
+    for ei in 0..8 {
+        let ej = (ei + 1) % 8;
+        let vi = push_vertex(&mut verts, front_sec[ei], Vec3::Z, bow_uv(front_sec[ei]), trench_col, 1);
+        let vj = push_vertex(&mut verts, front_sec[ej], Vec3::Z, bow_uv(front_sec[ej]), trench_col, 1);
+        indices.extend_from_slice(&[bow_c, vi, vj]);
+    }
+
+    // --- PARTE 2: TORRETTE DORSALI/VENTRALI & BATTERIE LATERALI CON CANNONI DOPPI (Basso-SX) ---
+    // 3 torrette dorsali (poppa, centro, prua) + 2 torrette ventrali
+    let turrets: [(f32, f32, f32); 5] = [
+        (0.75, -0.96, 1.0),  // dorsale poppa
+        (0.62, -0.05, 1.0),  // dorsale centro
+        (0.47, 0.88, 1.0),   // dorsale prua
+        (-0.62, -0.68, -1.0),// ventrale poppa
+        (-0.47, 0.72, -1.0), // ventrale prua
+    ];
+    for (ty, tz, dir_y) in turrets {
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(0.0, ty, tz),
+            Vec3::new(0.11, 0.055, 0.13),
+            [0.06, 0.56], [0.44, 0.94],
+            turret_col, 2,
+        );
+        for barrel_x in [-0.045_f32, 0.045_f32] {
+            push_mini_cyl_z(
+                &mut verts, &mut indices,
+                barrel_x, ty + dir_y * 0.015, tz + 0.08, tz + 0.36, 0.018, 0.014, 6,
+                [0.06, 0.56], [0.44, 0.94], turret_col, 2,
+            );
+        }
+    }
+
+    // 2 pesanti batterie laterali di poppa (scatole armate sporgenti sui fianchi + 2 canne verso +Z)
+    for sign in [-1.0_f32, 1.0_f32] {
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.56, 0.04, -1.32),
+            Vec3::new(0.09, 0.16, 0.22),
+            [0.06, 0.56], [0.44, 0.94],
+            turret_col, 2,
+        );
+        for barrel_y in [-0.045_f32, 0.055_f32] {
+            push_mini_cyl_z(
+                &mut verts, &mut indices,
+                sign * 0.58, 0.04 + barrel_y, -1.12, -0.74, 0.022, 0.016, 6,
+                [0.06, 0.56], [0.44, 0.94], turret_col, 2,
+            );
+        }
+    }
+
+    // --- PARTE 3: BATTERIA DI 6 UGELLI POSTERIORI PULITI (Basso-DX, SENZA FIAMME) ---
+    // 4 grandi ugelli agli angoli della poppa
+    for sx in [-1.0_f32, 1.0_f32] {
+        for sy in [-1.0_f32, 1.0_f32] {
+            push_mini_cyl_z(
+                &mut verts, &mut indices,
+                sx * 0.21, sy * 0.28, -2.20, -1.94, 0.15, 0.125, 8,
+                [0.54, 0.54], [0.96, 0.96], nozzle_col, 3,
+            );
+        }
+        // 2 ugelli centrali intermedi
+        push_mini_cyl_z(
+            &mut verts, &mut indices,
+            sx * 0.20, 0.0, -2.14, -1.94, 0.095, 0.082, 8,
+            [0.54, 0.54], [0.96, 0.96], nozzle_col, 3,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Scafo Blu-Acciaio (Alto-SX)".to_string(),
+                ui_color: [120, 170, 230],
+            },
+            PartInfo {
+                id: 1,
+                name: "Trincee & Luci (Alto-DX)".to_string(),
+                ui_color: [255, 175, 85],
+            },
+            PartInfo {
+                id: 2,
+                name: "Torrette & Armi (Basso-SX)".to_string(),
+                ui_color: [165, 200, 225],
+            },
+            PartInfo {
+                id: 3,
+                name: "6 Ugelli Poppa (Basso-DX)".to_string(),
+                ui_color: [145, 165, 195],
+            },
+        ],
+    }
+}
+
 /// Costruisce un fungo Amanita muscaria stilizzato in 4 parti logiche:
 /// - Parte 0: Cappella (quadrante Alto-Sinistra del PNG, proiezione polare circolare senza cuciture)
 /// - Parte 1: Lamelle sotto la cappella (quadrante Alto-Destra del PNG, disco radiale)
@@ -565,22 +2032,22 @@ fn build_amanita(segments: u32) -> MeshData {
         parts: vec![
             PartInfo {
                 id: 0,
-                name: "Cappella (Alto-SX)",
+                name: "Cappella (Alto-SX)".to_string(),
                 ui_color: [255, 95, 95],
             },
             PartInfo {
                 id: 1,
-                name: "Lamelle (Alto-DX)",
+                name: "Lamelle (Alto-DX)".to_string(),
                 ui_color: [255, 215, 110],
             },
             PartInfo {
                 id: 2,
-                name: "Gambo (Basso-SX)",
+                name: "Gambo (Basso-SX)".to_string(),
                 ui_color: [110, 235, 165],
             },
             PartInfo {
                 id: 3,
-                name: "Anello (Basso-DX)",
+                name: "Anello (Basso-DX)".to_string(),
                 ui_color: [120, 200, 255],
             },
         ],
@@ -845,22 +2312,22 @@ fn build_joystick_character(segments: u32) -> MeshData {
         parts: vec![
             PartInfo {
                 id: 0,
-                name: "Scafo (Alto-SX)",
+                name: "Scafo (Alto-SX)".to_string(),
                 ui_color: [110, 175, 255],
             },
             PartInfo {
                 id: 1,
-                name: "Visiera (Alto-DX)",
+                name: "Visiera (Alto-DX)".to_string(),
                 ui_color: [80, 255, 235],
             },
             PartInfo {
                 id: 2,
-                name: "Ali (Basso-SX)",
+                name: "Ali (Basso-SX)".to_string(),
                 ui_color: [255, 165, 85],
             },
             PartInfo {
                 id: 3,
-                name: "Nucleo/Cresta (Basso-DX)",
+                name: "Nucleo/Cresta (Basso-DX)".to_string(),
                 ui_color: [255, 110, 195],
             },
         ],
@@ -988,12 +2455,12 @@ fn build_cube_atlas() -> MeshData {
         vertices: verts,
         indices,
         parts: vec![
-            PartInfo { id: 0, name: "Fronte (+Z)", ui_color: [255, 110, 110] },
-            PartInfo { id: 1, name: "Destra (+X)", ui_color: [110, 235, 130] },
-            PartInfo { id: 2, name: "Retro (-Z)", ui_color: [110, 170, 255] },
-            PartInfo { id: 3, name: "Sinistra (-X)", ui_color: [255, 210, 90] },
-            PartInfo { id: 4, name: "Sopra (+Y)", ui_color: [215, 130, 255] },
-            PartInfo { id: 5, name: "Sotto (-Y)", ui_color: [90, 235, 240] },
+            PartInfo { id: 0, name: "Fronte (+Z)".to_string(), ui_color: [255, 110, 110] },
+            PartInfo { id: 1, name: "Destra (+X)".to_string(), ui_color: [110, 235, 130] },
+            PartInfo { id: 2, name: "Retro (-Z)".to_string(), ui_color: [110, 170, 255] },
+            PartInfo { id: 3, name: "Sinistra (-X)".to_string(), ui_color: [255, 210, 90] },
+            PartInfo { id: 4, name: "Sopra (+Y)".to_string(), ui_color: [215, 130, 255] },
+            PartInfo { id: 5, name: "Sotto (-Y)".to_string(), ui_color: [90, 235, 240] },
         ],
     }
 }
@@ -1063,8 +2530,8 @@ fn build_uv_sphere(segments: u32) -> MeshData {
         vertices: verts,
         indices,
         parts: vec![
-            PartInfo { id: 0, name: "Emisfero Nord", ui_color: [255, 120, 100] },
-            PartInfo { id: 1, name: "Emisfero Sud", ui_color: [100, 185, 255] },
+            PartInfo { id: 0, name: "Emisfero Nord".to_string(), ui_color: [255, 120, 100] },
+            PartInfo { id: 1, name: "Emisfero Sud".to_string(), ui_color: [100, 185, 255] },
         ],
     }
 }
@@ -1182,9 +2649,9 @@ fn build_cylinder_atlas(segments: u32) -> MeshData {
         vertices: verts,
         indices,
         parts: vec![
-            PartInfo { id: 0, name: "Mantello (Sinistra)", ui_color: [105, 225, 155] },
-            PartInfo { id: 1, name: "Tappo Sopra (Alto-DX)", ui_color: [255, 180, 90] },
-            PartInfo { id: 2, name: "Tappo Sotto (Basso-DX)", ui_color: [120, 155, 255] },
+            PartInfo { id: 0, name: "Mantello (Sinistra)".to_string(), ui_color: [105, 225, 155] },
+            PartInfo { id: 1, name: "Tappo Sopra (Alto-DX)".to_string(), ui_color: [255, 180, 90] },
+            PartInfo { id: 2, name: "Tappo Sotto (Basso-DX)".to_string(), ui_color: [120, 155, 255] },
         ],
     }
 }

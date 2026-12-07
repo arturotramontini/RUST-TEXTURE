@@ -1,0 +1,74 @@
+{
+  "format_version": 1,
+  "name": "tubo_gas_semplice",
+  "generator": "rust-texture v1.0.1",
+  "mesh_file": "mesh.obj",
+  "material_file": "material.mtl",
+  "texture_file": "texture.png",
+  "mesh_kind": "GasPipe",
+  "segments": 8,
+  "mapping_mode": "UvAtlas",
+  "uv_origin": "bottom_left_obj",
+  "uv_scale": 1.0,
+  "uv_offset": [
+    0.0,
+    0.0
+  ],
+  "filter_mode": "Linear",
+  "wrap_mode": "Repeat",
+  "coordinate_system": {
+    "handedness": "right_handed",
+    "up": "+Y",
+    "forward": "+Z"
+  },
+  "vertex_count": 38,
+  "triangle_count": 32,
+  "bounds": {
+    "min": [
+      -0.18,
+      -0.18,
+      0.0
+    ],
+    "max": [
+      0.18,
+      0.18,
+      1.6
+    ],
+    "size": [
+      0.36,
+      0.36,
+      1.6
+    ]
+  },
+  "anchors": {
+    "pivot": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "muzzle": [
+      0.0,
+      0.0,
+      1.6
+    ],
+    "aim_dir": [
+      0.0,
+      0.0,
+      1.0
+    ]
+  },
+  "parts": [
+    {
+      "id": 0,
+      "name": "Parete Tubo (Sinistra)"
+    },
+    {
+      "id": 1,
+      "name": "Tappo Retro (Alto-DX)"
+    },
+    {
+      "id": 2,
+      "name": "Bocca Fronte (Basso-DX)"
+    }
+  ]
+}

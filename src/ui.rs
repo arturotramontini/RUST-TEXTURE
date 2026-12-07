@@ -1,8 +1,12 @@
+use std::path::PathBuf;
+
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::mesh::MeshData;
+use crate::object3d::{sanitize_object_name, CreatedObjectEntry};
 use crate::state::{
-    FilterMode, MappingMode, MeshKind, ShadingMode, TexturePreset, WrapMode, APP_VERSION,
+    FilterMode, LaserTubeParams, MappingMode, MeshKind, ShadingMode, TexturePreset, WrapMode,
+    APP_VERSION,
 };
 
 #[derive(Default)]
@@ -18,6 +22,14 @@ pub struct UiActions {
     pub reset_uv_clicked: bool,
     pub save_state_clicked: bool,
     pub reset_all_clicked: bool,
+    pub open_create_dialog_clicked: bool,
+    pub confirm_create_object_clicked: bool,
+    pub cancel_create_dialog_clicked: bool,
+    pub open_objects_dir_clicked: bool,
+    pub refresh_objects_clicked: bool,
+    pub load_object_dir: Option<PathBuf>,
+    pub reveal_object_dir: Option<PathBuf>,
+    pub exit_loaded_object_clicked: bool,
     pub exit_action: Option<bool>,
     pub cancel_exit: bool,
 }
@@ -29,8 +41,13 @@ pub struct UiStateMut<'a> {
     pub preview_tex: Option<&'a egui::TextureHandle>,
     pub texture_status: &'a str,
     pub save_status: &'a str,
+    pub object_status: &'a str,
+    pub objects_root_label: &'a str,
+    pub created_objects: &'a [CreatedObjectEntry],
+    pub loaded_object_name: Option<&'a str>,
     pub mesh_kind: &'a mut MeshKind,
     pub mesh_segments: &'a mut u32,
+    pub laser_tube: &'a mut LaserTubeParams,
     pub mapping_mode: &'a mut MappingMode,
     pub shading_mode: &'a mut ShadingMode,
     pub filter_mode: &'a mut FilterMode,
@@ -49,6 +66,9 @@ pub struct UiStateMut<'a> {
     pub auto_match_texture: &'a mut bool,
     pub light_azimuth_deg: &'a mut f32,
     pub light_elevation_deg: &'a mut f32,
+    pub show_create_dialog: bool,
+    pub create_object_name: &'a mut String,
+    pub create_open_in_finder: &'a mut bool,
     pub show_exit_confirm: bool,
 }
 
@@ -112,6 +132,115 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
 
                 ui.separator();
 
+                // --- 0. CREAZIONE & CARTELLE OGGETTI 3D ---
+                ui.horizontal(|ui| {
+                    let create_btn = egui::Button::new(
+                        egui::RichText::new("+ Crea Oggetto 3D")
+                            .strong()
+                            .color(Color32::from_rgb(240, 252, 255)),
+                    )
+                    .fill(Color32::from_rgb(24, 118, 152));
+                    if ui.add(create_btn).clicked() {
+                        actions.open_create_dialog_clicked = true;
+                    }
+                    if ui.button("Apri objects/").clicked() {
+                        actions.open_objects_dir_clicked = true;
+                    }
+                    if ui.button("Aggiorna").clicked() {
+                        actions.refresh_objects_clicked = true;
+                    }
+                });
+
+                if !state.object_status.is_empty() {
+                    let col = if state.object_status.starts_with("Errore") {
+                        Color32::from_rgb(245, 115, 115)
+                    } else {
+                        Color32::from_rgb(125, 228, 175)
+                    };
+                    ui.label(egui::RichText::new(state.object_status).small().color(col));
+                }
+
+                if let Some(loaded_name) = state.loaded_object_name {
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgba_unmultiplied(24, 62, 82, 180))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("Cartella attiva: {loaded_name}/"))
+                                        .small()
+                                        .strong()
+                                        .color(Color32::from_rgb(125, 235, 255)),
+                                );
+                                if ui.small_button("Torna al generatore").clicked() {
+                                    actions.exit_loaded_object_clicked = true;
+                                }
+                            });
+                        });
+                }
+
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(format!(
+                        "Oggetti 3D salvati ({})",
+                        state.created_objects.len()
+                    ))
+                    .strong(),
+                )
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(state.objects_root_label)
+                            .small()
+                            .monospace()
+                            .color(Color32::from_rgb(155, 175, 195)),
+                    );
+                    if state.created_objects.is_empty() {
+                        ui.label(
+                            egui::RichText::new("Nessuna cartella oggetto presente.")
+                                .small()
+                                .italics(),
+                        );
+                    } else {
+                        for obj in state.created_objects {
+                            ui.horizontal(|ui| {
+                                let is_active = state.loaded_object_name == Some(obj.name.as_str());
+                                let title = if obj.name == "tubo_spara_laser" {
+                                    format!("{} (default)", obj.name)
+                                } else {
+                                    obj.name.clone()
+                                };
+                                let label_col = if is_active {
+                                    Color32::from_rgb(120, 240, 255)
+                                } else {
+                                    Color32::from_rgb(225, 232, 240)
+                                };
+                                ui.label(egui::RichText::new(title).small().strong().color(label_col));
+                                if obj.triangle_count > 0 {
+                                    let tex_tag = if obj.has_texture { "PNG" } else { "no-PNG" };
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}t/{}v · {tex_tag}",
+                                            obj.triangle_count, obj.vertex_count
+                                        ))
+                                        .small()
+                                        .monospace()
+                                        .color(Color32::from_rgb(150, 170, 185)),
+                                    );
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Finder").clicked() {
+                                        actions.reveal_object_dir = Some(obj.dir.clone());
+                                    }
+                                    if ui.small_button("Carica").clicked() {
+                                        actions.load_object_dir = Some(obj.dir.clone());
+                                    }
+                                });
+                            });
+                        }
+                    }
+                });
+
+                ui.add_space(4.0);
+
                 // --- 1. MODELLO 3D ---
                 egui::CollapsingHeader::new(
                     egui::RichText::new("1. Solido 3D (Mesh)").strong(),
@@ -151,6 +280,21 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                     );
                     if *state.mesh_segments != prev_segs {
                         actions.mesh_changed = true;
+                    }
+
+                    if matches!(*state.mesh_kind, MeshKind::LaserTube | MeshKind::GasPipe) {
+                        let prev_params = *state.laser_tube;
+                        ui.add(
+                            egui::Slider::new(&mut state.laser_tube.length, 0.60..=3.50)
+                                .text("Lunghezza tubo"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut state.laser_tube.radius, 0.08..=0.45)
+                                .text("Raggio tubo"),
+                        );
+                        if *state.laser_tube != prev_params {
+                            actions.mesh_changed = true;
+                        }
                     }
 
                     ui.checkbox(
@@ -304,7 +448,7 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                                     part.ui_color[2],
                                 );
                                 ui.label(egui::RichText::new("■").color(c));
-                                ui.label(egui::RichText::new(part.name).small());
+                                ui.label(egui::RichText::new(&part.name).small());
                             }
                         });
                     }
@@ -437,6 +581,125 @@ pub fn draw_hud_ui(ctx: &egui::Context, state: &mut UiStateMut<'_>) -> UiActions
                     });
             });
     });
+
+    if state.show_create_dialog {
+        egui::Window::new("Crea Oggetto 3D")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .default_width(340.0)
+            .max_width(360.0)
+            .show(ctx, |ui| {
+                ui.label("Crea una cartella autonoma con i file essenziali per usare questo oggetto 3D texturizzato da altri programmi (es. RUST-JOYSTICK, Blender, Godot).");
+                ui.add_space(6.0);
+
+                ui.horizontal(|ui| {
+                    ui.label("Nome cartella:");
+                    ui.add(
+                        egui::TextEdit::singleline(state.create_object_name)
+                            .hint_text("tubo_spara_laser")
+                            .desired_width(200.0),
+                    );
+                });
+                let slug = sanitize_object_name(state.create_object_name);
+                ui.label(
+                    egui::RichText::new(format!("Destinazione: {}/{slug}/", state.objects_root_label))
+                        .small()
+                        .monospace()
+                        .color(Color32::from_rgb(135, 215, 240)),
+                );
+
+                ui.add_space(6.0);
+                let prev_mesh = *state.mesh_kind;
+                ui.horizontal(|ui| {
+                    ui.label("Modello 3D:");
+                    egui::ComboBox::from_id_salt("create_dialog_mesh_combo")
+                        .width(220.0)
+                        .selected_text(state.mesh_kind.label())
+                        .show_ui(ui, |ui| {
+                            for kind in MeshKind::ALL {
+                                ui.selectable_value(state.mesh_kind, kind, kind.label());
+                            }
+                        });
+                });
+                if *state.mesh_kind != prev_mesh {
+                    actions.mesh_changed = true;
+                    // Aggiorna il nome suggerito se era ancora quello di default del modello precedente
+                    if sanitize_object_name(state.create_object_name) == prev_mesh.default_folder_name()
+                        || state.create_object_name.trim().is_empty()
+                    {
+                        *state.create_object_name = state.mesh_kind.default_folder_name().to_string();
+                    }
+                    if *state.auto_match_texture {
+                        *state.texture_preset = state.mesh_kind.recommended_texture();
+                        actions.texture_changed = true;
+                    }
+                }
+
+                let prev_segs = *state.mesh_segments;
+                ui.add(
+                    egui::Slider::new(state.mesh_segments, 6..=40)
+                        .text("Dettaglio (lati)"),
+                );
+                if *state.mesh_segments != prev_segs {
+                    actions.mesh_changed = true;
+                }
+
+                if matches!(*state.mesh_kind, MeshKind::LaserTube | MeshKind::GasPipe) {
+                    let prev_params = *state.laser_tube;
+                    ui.add(
+                        egui::Slider::new(&mut state.laser_tube.length, 0.60..=3.50)
+                            .text("Lunghezza tubo"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut state.laser_tube.radius, 0.08..=0.45)
+                            .text("Raggio tubo"),
+                    );
+                    if *state.laser_tube != prev_params {
+                        actions.mesh_changed = true;
+                    }
+                }
+
+                ui.add_space(4.0);
+                egui::Frame::group(ui.style())
+                    .fill(Color32::from_rgba_unmultiplied(26, 38, 50, 180))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "File creati nella cartella:\n\
+                                 • mesh.obj (geometria 3D, normali, UV, parti)\n\
+                                 • material.mtl (materiale collegato al PNG)\n\
+                                 • texture.png (texture attiva esportata)\n\
+                                 • object.json (metadati, bounds, pivot/muzzle)",
+                            )
+                            .small()
+                            .color(Color32::from_rgb(200, 220, 236)),
+                        );
+                    });
+
+                ui.add_space(4.0);
+                ui.checkbox(
+                    state.create_open_in_finder,
+                    "Apri cartella nel Finder dopo la creazione",
+                );
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let confirm_btn = egui::Button::new(
+                        egui::RichText::new("Crea cartella oggetto")
+                            .strong()
+                            .color(Color32::from_rgb(240, 252, 255)),
+                    )
+                    .fill(Color32::from_rgb(24, 126, 102));
+                    if ui.add(confirm_btn).clicked() {
+                        actions.confirm_create_object_clicked = true;
+                    }
+                    if ui.button("Annulla [Esc]").clicked() {
+                        actions.cancel_create_dialog_clicked = true;
+                    }
+                });
+            });
+    }
 
     if state.show_exit_confirm {
         egui::Window::new("Conferma uscita")
