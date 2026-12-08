@@ -169,10 +169,15 @@ pub fn generate_preset_image(preset: TexturePreset) -> RgbaImage {
         TexturePreset::GasPipeAtlas => generate_gas_pipe_atlas(512),
         TexturePreset::Beam2mAtlas => generate_beam_2m_atlas(512),
         TexturePreset::TurretBaseAtlas => generate_turret_base_atlas(512),
+        TexturePreset::TurretBaseMHAtlas => generate_turret_base_mh_atlas(1024),
         TexturePreset::LaserCannonAtlas => generate_laser_cannon_atlas(512),
+        TexturePreset::LaserCannonMHAtlas => generate_laser_cannon_mh_atlas(1024),
         TexturePreset::AlienFighterAtlas => generate_alien_fighter_atlas(512),
+        TexturePreset::AlienFighterMHAtlas => generate_alien_fighter_mh_atlas(1024),
         TexturePreset::AlienProbeAtlas => generate_alien_probe_atlas(512),
+        TexturePreset::AlienProbeMHAtlas => generate_alien_probe_mh_atlas(1024),
         TexturePreset::AlienCruiserAtlas => generate_alien_cruiser_atlas(512),
+        TexturePreset::AlienCruiserMHAtlas => generate_alien_cruiser_mh_atlas(1024),
         TexturePreset::AmanitaAtlas => generate_amanita_atlas(512),
         TexturePreset::CharacterAtlas => generate_character_atlas(512),
         TexturePreset::CubeAtlas => generate_cube_atlas(512),
@@ -399,6 +404,374 @@ fn generate_laser_cannon_atlas(size: u32) -> RgbaImage {
                 } else {
                     lerp3([1.00, 0.42, 0.08], [0.85, 0.10, 0.04], (heat - 0.62) / 0.38)
                 }
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `turret_base_mh_atlas.png` (1024x1024) ad alta definizione per `torretta_MH`:
+/// - Alto-SX: Corazza blu-acciaio industriale 6x6 con rivetti, graffi sui bordi, fasci cavi rossi e LED
+/// - Alto-DX: Colonna verticale alta in acciaio antracite spazzolato con scanalature e spie base
+/// - Basso-SX: Zoccolo inferiore grigio-celeste ghiaccio con sportelli ispezione, bulloni e usura
+/// - Basso-DX: Griglie fitte, collari 360 gradi e foderi pistoni idraulici
+fn generate_turret_base_mh_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 180.0, v * 180.0) - 0.5) * 0.036;
+            let wear = value_noise(u * 32.0, v * 32.0);
+            let scratch = value_noise(u * 140.0, v * 28.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CORAZZA BLU-ACCIAIO BASE TORRETTA HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.20, 0.31, 0.43], [0.33, 0.45, 0.58], 1.0 - lv * 0.55);
+
+                let px = (lu * 6.0).fract();
+                let py = (lv * 6.0).fract();
+                if px < 0.025 || py < 0.025 {
+                    col = [0.07, 0.10, 0.14];
+                } else if (px < 0.052 || py < 0.052) && wear > 0.48 {
+                    col = lerp3(col, [0.78, 0.85, 0.92], (wear - 0.48) * 1.4);
+                } else {
+                    let rx = (px - 0.11).abs().min((px - 0.89).abs());
+                    let ry = (py - 0.11).abs().min((py - 0.89).abs());
+                    if rx * rx + ry * ry < 0.00055 {
+                        col = lerp3(col, [0.68, 0.76, 0.85], 0.65);
+                    }
+                    if scratch > 0.83 && wear > 0.54 {
+                        col = lerp3(col, [0.70, 0.78, 0.86], 0.42);
+                    }
+                }
+
+                // Fascio cavi rosso-rame/scuro sulla fascia superiore
+                if lv > 0.16 && lv < 0.30 && px > 0.32 && px < 0.68 {
+                    let wire = ((px * 32.0).sin() * 0.5 + 0.5) > 0.45;
+                    col = if wire { [0.54, 0.20, 0.15] } else { [0.10, 0.12, 0.16] };
+                }
+
+                // LED rossi e barra ambra come in torretta.png
+                if (lv - 0.68).abs() < 0.020 && (px - 0.16).abs() < 0.028 {
+                    col = [0.98, 0.22, 0.16];
+                } else if (lv - 0.78).abs() < 0.022 && px > 0.40 && px < 0.72 {
+                    let seg = (px * 18.0).fract();
+                    col = if seg > 0.18 { [1.00, 0.70, 0.18] } else { [0.18, 0.12, 0.06] };
+                }
+
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: COLONNA ALTA ACCIAIO ANTRACITE SPAZZOLATO HD ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 140.0, lv * 16.0) - 0.5) * 0.048;
+                let mut col = lerp3([0.22, 0.26, 0.32], [0.40, 0.45, 0.52], (lu * 2.0 - 1.0).abs());
+
+                let seam_u = (lu * 6.0).fract();
+                let ring_v = (lv * 10.0).fract();
+                if seam_u < 0.024 || ring_v < 0.032 {
+                    col = [0.08, 0.10, 0.14];
+                } else if ring_v < 0.055 {
+                    col = lerp3(col, [0.64, 0.70, 0.78], 0.35);
+                }
+                if lv > 0.86 && lv < 0.92 {
+                    if (lu - 0.42).abs() < 0.026 {
+                        col = [0.98, 0.20, 0.14];
+                    } else if (lu - 0.56).abs() < 0.030 {
+                        col = [1.00, 0.76, 0.22];
+                    }
+                }
+                [col[0] + brush, col[1] + brush, col[2] + brush]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: ZOCCOLO INFERIORE GRIGIO-CELESTE CHIARO HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.69, 0.78, 0.85], [0.54, 0.63, 0.71], lv * 0.68);
+
+                let px = (lu * 6.0).fract();
+                let py = (lv * 3.0).fract();
+                if px < 0.024 || py < 0.024 {
+                    col = [0.18, 0.24, 0.30];
+                } else {
+                    let rx = (px - 0.10).abs().min((px - 0.90).abs());
+                    let ry = (py - 0.14).abs().min((py - 0.86).abs());
+                    if rx * rx + ry * ry < 0.0006 {
+                        col = [0.34, 0.42, 0.50];
+                    }
+                    if scratch > 0.82 && wear > 0.56 {
+                        col = lerp3(col, [0.32, 0.38, 0.44], 0.40);
+                    }
+                }
+                if px > 0.36 && px < 0.64 && lv > 0.38 && lv < 0.78 {
+                    col = lerp3(col, [0.38, 0.46, 0.54], 0.50);
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else {
+                // --- BASSO-DX: GRIGLIE FITTE, COLLARI 360 & PISTONI ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let slat = (lv * 22.0).fract();
+                let col = if lu < 0.07 || lu > 0.93 || lv < 0.07 || lv > 0.93 {
+                    [0.36, 0.42, 0.49]
+                } else if slat < 0.44 {
+                    [0.07, 0.09, 0.12]
+                } else if slat < 0.56 {
+                    [0.44, 0.50, 0.58]
+                } else {
+                    [0.29, 0.34, 0.40]
+                };
+                [col[0] + n_fine * 0.6, col[1] + n_fine * 0.6, col[2] + n_fine * 0.6]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `laser_cannon_mh_atlas.png` (1024x1024) ad alta definizione per `cannone_MH` e `cannone_rinculo_MH`:
+/// - Alto-SX: Culatta aperta e canna blu-acciaio 6x8 con rivetti, graffi metallici e micro-LED
+/// - Alto-DX: Slitta chiara, chiglia grigio-celeste e condotti rame/acciaio ad alta definizione
+/// - Basso-SX: Sfera di giuntura, doppie ghiere e manicotto volata acciaio spazzolato con tacca rossa
+/// - Basso-DX: Fiamma laser incandescente HD (nucleo bianco-oro -> arancio vivo -> rosso fuoco turbolento)
+fn generate_laser_cannon_mh_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 185.0, v * 185.0) - 0.5) * 0.036;
+            let wear = value_noise(u * 32.0, v * 32.0);
+            let scratch = value_noise(u * 150.0, v * 28.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CULATTA & CANNA BLU-ACCIAIO HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.21, 0.32, 0.45], [0.35, 0.47, 0.60], 1.0 - lv * 0.52);
+
+                let px = (lu * 6.0).fract();
+                let py = (lv * 8.0).fract();
+                if px < 0.025 || py < 0.025 {
+                    col = [0.07, 0.10, 0.15];
+                } else if (px < 0.052 || py < 0.052) && wear > 0.48 {
+                    col = lerp3(col, [0.78, 0.86, 0.94], (wear - 0.48) * 1.4);
+                } else {
+                    let rx = (px - 0.10).abs().min((px - 0.90).abs());
+                    let ry = (py - 0.12).abs().min((py - 0.88).abs());
+                    if rx * rx + ry * ry < 0.00055 {
+                        col = lerp3(col, [0.68, 0.77, 0.86], 0.65);
+                    }
+                    if scratch > 0.83 && wear > 0.55 {
+                        col = lerp3(col, [0.74, 0.82, 0.90], 0.45);
+                    }
+                }
+
+                if lv > 0.54 && lv < 0.86 {
+                    if (px - 0.16).abs() < 0.028 && (py - 0.25).abs() < 0.038 {
+                        col = [0.98, 0.22, 0.16];
+                    } else if (px - 0.82).abs() < 0.034 && (py - 0.65).abs() < 0.038 {
+                        col = [1.00, 0.70, 0.18];
+                    }
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: SLITTA CHIARA, CHIGLIA & CAVI RAME HD ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.69, 0.78, 0.86], [0.51, 0.60, 0.70], lv * 0.65);
+
+                let sx = (lu * 6.0).fract();
+                let sy = (lv * 6.0).fract();
+                if sx < 0.024 || sy < 0.024 {
+                    col = [0.16, 0.21, 0.27];
+                }
+                // Condotti rame/acciaio con riflesso cilindrico
+                if lv > 0.34 && lv < 0.66 && lu > 0.10 && lu < 0.90 {
+                    let stripe = (lv * 38.0).sin() * 0.5 + 0.5;
+                    if stripe > 0.68 {
+                        col = [0.68, 0.35, 0.18];
+                    } else if stripe > 0.34 {
+                        col = [0.46, 0.50, 0.56];
+                    } else {
+                        col = [0.09, 0.11, 0.15];
+                    }
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: SFERA SNODO & MANICOTTO VOLATA ACCIAIO SPAZZOLATO HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 130.0, lv * 20.0) - 0.5) * 0.048;
+                let mut col = lerp3([0.34, 0.38, 0.44], [0.55, 0.60, 0.67], 1.0 - lv * 0.62);
+
+                let seam_u = (lu * 6.0).fract();
+                let ring_v = (lv * 8.0).fract();
+                if seam_u < 0.025 || ring_v < 0.035 {
+                    col = [0.09, 0.11, 0.15];
+                } else if ring_v < 0.06 {
+                    col = lerp3(col, [0.76, 0.81, 0.87], 0.40);
+                }
+                if lv > 0.30 && lv < 0.44 && (lu - 0.50).abs() < 0.055 {
+                    col = [0.84, 0.22, 0.15];
+                }
+                [col[0] + brush, col[1] + brush, col[2] + brush]
+            } else {
+                // --- BASSO-DX: FIAMMA LASER INCANDESCENTE HD ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let turb = (value_noise(lu * 36.0, lv * 24.0) - 0.5) * 0.15
+                    + (value_noise(lu * 96.0, lv * 64.0) - 0.5) * 0.08;
+                let radial = ((lu - 0.5).abs() * 1.45).clamp(0.0, 1.0);
+                let heat = (lv * 0.76 + radial * 0.26 + turb).clamp(0.0, 1.0);
+                if heat < 0.26 {
+                    lerp3([1.00, 1.00, 0.96], [1.00, 0.90, 0.44], heat / 0.26)
+                } else if heat < 0.58 {
+                    lerp3([1.00, 0.90, 0.44], [1.00, 0.44, 0.08], (heat - 0.26) / 0.32)
+                } else {
+                    lerp3([1.00, 0.44, 0.08], [0.86, 0.08, 0.03], (heat - 0.58) / 0.42)
+                }
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `alien_probe_mh_atlas.png` (1024x1024) ad alta definizione per `sonda_aliena_MH`:
+/// - Alto-SX: Corazza grigio-argento satinato / antracite stealth 6x6 con rivetti, riflessi e spie ambra
+/// - Alto-DX: Piastra muso nero-antracite con cornice blindata e 6 lenti sensore ottiche rosso/ambra
+/// - Basso-SX: Alette stabilizzatrici corte in titanio scuro con bordo argento e luce punta rossa
+/// - Basso-DX: Cannoncini, tamburi 12 lati e 3 ugelli ventrali multi-anello puliti (ZERO fiamme)
+fn generate_alien_probe_mh_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    let sensors: [(f32, f32, f32, [f32; 3], [f32; 3]); 6] = [
+        (0.50, 0.24, 0.078, [1.00, 0.48, 0.34], [0.96, 0.10, 0.06]),
+        (0.50, 0.56, 0.070, [1.00, 0.90, 0.48], [0.98, 0.48, 0.08]),
+        (0.24, 0.46, 0.065, [1.00, 0.42, 0.28], [0.94, 0.09, 0.06]),
+        (0.76, 0.46, 0.065, [1.00, 0.42, 0.28], [0.94, 0.09, 0.06]),
+        (0.32, 0.72, 0.056, [1.00, 0.84, 0.38], [0.94, 0.44, 0.06]),
+        (0.68, 0.72, 0.056, [1.00, 0.84, 0.38], [0.94, 0.44, 0.06]),
+    ];
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 185.0, v * 185.0) - 0.5) * 0.030;
+            let wear = value_noise(u * 34.0, v * 34.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: SCAFO GRIGIO-ARGENTO STEALTH HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.22, 0.26, 0.31], [0.58, 0.63, 0.69], lv * 0.78);
+
+                let gx = lu * 6.0;
+                let gy = lv * 6.0;
+                let cell_id = (gx.floor() as i32) * 17 + (gy.floor() as i32) * 11;
+                let tint = (((cell_id & 3) as f32) - 1.5) * 0.018;
+                col = [col[0] + tint, col[1] + tint, col[2] + tint * 1.1];
+
+                let sx = gx.fract();
+                let sy = gy.fract();
+                if sx < 0.022 || sy < 0.022 {
+                    col = [0.08, 0.10, 0.13];
+                } else if sx < 0.048 || sy < 0.048 {
+                    col = lerp3(col, [0.82, 0.86, 0.92], 0.45);
+                } else {
+                    let rx = (sx - 0.11).abs().min((sx - 0.89).abs());
+                    let ry = (sy - 0.11).abs().min((sy - 0.89).abs());
+                    if rx * rx + ry * ry < 0.0005 {
+                        col = lerp3(col, [0.76, 0.80, 0.86], 0.60);
+                    }
+                }
+
+                if (lv - 0.36).abs() < 0.016 && ((lu - 0.24).abs() < 0.022 || (lu - 0.76).abs() < 0.022) {
+                    col = [1.00, 0.60, 0.12];
+                } else if (lv - 0.66).abs() < 0.014 && ((lu - 0.38).abs() < 0.016 || (lu - 0.62).abs() < 0.016) {
+                    col = [0.96, 0.20, 0.14];
+                }
+
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: PIASTRA MUSO NERO-ANTRACITE + 6 LENTI OTTICHE ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = [0.07 + n_fine * 0.4, 0.08 + n_fine * 0.4, 0.10 + n_fine * 0.4];
+
+                if lu < 0.09 || lu > 0.91 || lv < 0.09 || lv > 0.91 {
+                    col = [0.26 + n_fine, 0.30 + n_fine, 0.36 + n_fine];
+                } else if (lu - 0.5).abs() < 0.010 || (lv - 0.40).abs() < 0.008 {
+                    col = [0.04, 0.05, 0.06];
+                }
+
+                for &(sx, sy, sr, core, glow) in &sensors {
+                    let d = ((lu - sx).powi(2) + (lv - sy).powi(2)).sqrt();
+                    if d < sr * 0.45 {
+                        let spec = ((lu - (sx - sr * 0.14)).powi(2) + (lv - (sy - sr * 0.14)).powi(2)).sqrt();
+                        col = if spec < sr * 0.16 { [1.0, 0.98, 0.92] } else { core };
+                    } else if d < sr * 0.62 {
+                        col = lerp3(core, glow, 0.7);
+                    } else if d < sr * 1.65 {
+                        let t = 1.0 - (d - sr * 0.62) / (sr * 1.03);
+                        let k = t.clamp(0.0, 1.0).powf(1.8);
+                        col = lerp3(col, glow, k);
+                    }
+                }
+                col
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: ALETTE CORTE TITANIO SCURO HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.38, 0.43, 0.49], [0.19, 0.22, 0.27], lu * 0.85);
+
+                let rib_u = (lu * 5.0).fract();
+                let rib_v = (lv * 5.0).fract();
+                if rib_u < 0.020 || rib_v < 0.020 {
+                    col = [0.09, 0.11, 0.14];
+                } else if (rib_u < 0.04 || rib_v < 0.04) && wear > 0.52 {
+                    col = lerp3(col, [0.72, 0.77, 0.84], 0.45);
+                }
+                if lv < 0.13 {
+                    col = lerp3(col, [0.70, 0.75, 0.82], 0.55);
+                }
+                if lu > 0.85 && lu < 0.94 && (lv - 0.48).abs() < 0.036 {
+                    col = [0.98, 0.18, 0.12];
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else {
+                // --- BASSO-DX: CANNONCINI, TAMBURI & 3 UGELLI VENTRALI HD (ZERO FIAMME) ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 125.0, lv * 18.0) - 0.5) * 0.044;
+                let mut col = lerp3([0.16, 0.19, 0.23], [0.44, 0.49, 0.55], 1.0 - lv * 0.85);
+
+                let ring = (lv * 12.0).fract();
+                if ring < 0.08 {
+                    col = [0.07, 0.09, 0.12];
+                } else if ring < 0.15 {
+                    col = lerp3(col, [0.68, 0.73, 0.80], 0.38);
+                }
+                if lv < 0.18 {
+                    col = lerp3(col, [0.24, 0.22, 0.30], 0.48);
+                }
+                [col[0] + brush + n_fine * 0.4, col[1] + brush + n_fine * 0.4, col[2] + brush + n_fine * 0.4]
             };
 
             img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
@@ -946,6 +1319,181 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 //
 //blk
 //--------------------------------------
+/// Genera `alien_fighter_mh_atlas.png` (1024x1024) ad alta definizione per `caccia_alieno_MH`:
+/// - Alto-SX: Corazza verde oliva militare multi-pannello con rivetti, scrostature metalliche sui bordi e spie ambra/rosse
+/// - Alto-DX: Piastra frontale scura con 6 sensori ottici rosso/ambra ad alto contrasto, cornici e riflesso lente
+/// - Basso-SX: Ali e pod motore verde oliva con nervature, pannelli d'ispezione, fascia salvia usurata e luci punta ala
+/// - Basso-DX: Metallo gunmetal spazzolato con anelli di raffreddamento, feritoie freno di bocca e brunitura ugelli (senza fiamme)
+fn generate_alien_fighter_mh_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    let sensors: [(f32, f32, f32, [f32; 3], [f32; 3]); 6] = [
+        (0.50, 0.22, 0.088, [1.00, 0.52, 0.36], [0.96, 0.12, 0.07]), // rosso alto centrale
+        (0.50, 0.56, 0.078, [1.00, 0.90, 0.48], [0.98, 0.50, 0.08]), // ambra centrale
+        (0.24, 0.45, 0.074, [1.00, 0.46, 0.32], [0.94, 0.10, 0.07]), // rosso guancia SX
+        (0.76, 0.45, 0.074, [1.00, 0.46, 0.32], [0.94, 0.10, 0.07]), // rosso guancia DX
+        (0.31, 0.73, 0.064, [1.00, 0.86, 0.40], [0.95, 0.44, 0.06]), // ambra basso SX
+        (0.69, 0.73, 0.064, [1.00, 0.86, 0.40], [0.95, 0.44, 0.06]), // ambra basso DX
+    ];
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let fine = (value_noise(u * 190.0, v * 190.0) - 0.5) * 0.036;
+            let med = (value_noise(u * 62.0, v * 62.0) - 0.5) * 0.048;
+            let scratch = value_noise(u * 38.0 + v * 12.0, v * 42.0 - u * 8.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CORAZZA SCAFO MH VERDE OLIVA CON RIVETTI & SCROSTATURE ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let cell_x = (lu * 6.0).floor() as i32;
+                let cell_y = (lv * 6.0).floor() as i32;
+                let plate_var = (hash2d(cell_x, cell_y) - 0.5) * 0.05;
+
+                let mut col = lerp3([0.21, 0.28, 0.19], [0.35, 0.43, 0.30], 1.0 - lv * 0.65);
+                col = [col[0] + plate_var, col[1] + plate_var * 1.1, col[2] + plate_var * 0.8];
+
+                let sx = (lu * 6.0).fract();
+                let sy = (lv * 6.0).fract();
+                let near_seam = sx < 0.055 || sy < 0.055 || sx > 0.96 || sy > 0.96;
+
+                if sx < 0.022 || sy < 0.022 {
+                    col = [0.08, 0.11, 0.08];
+                } else if near_seam && scratch > 0.58 {
+                    // Usura/scrostature metalliche realistiche lungo gli spigoli corazzati (come nella foto!)
+                    let k = ((scratch - 0.58) / 0.42).clamp(0.0, 1.0);
+                    col = lerp3(col, [0.66, 0.72, 0.64], k * 0.75);
+                }
+
+                // Rivetti agli angoli dei pannelli
+                let rx = (sx - 0.10).abs().min((sx - 0.90).abs());
+                let ry = (sy - 0.10).abs().min((sy - 0.90).abs());
+                if rx * rx + ry * ry < 0.00055 {
+                    col = [0.14, 0.18, 0.13];
+                } else if (rx - 0.012).powi(2) + (ry - 0.012).powi(2) < 0.00035 {
+                    col = [0.54, 0.60, 0.52];
+                }
+
+                // Micro-spie ambra e rosse lungo i pannelli dei fianchi
+                if (lv - 0.34).abs() < 0.016 && ((lu - 0.25).abs() < 0.022 || (lu - 0.75).abs() < 0.022) {
+                    col = [1.00, 0.62, 0.14];
+                } else if (lv - 0.66).abs() < 0.014 && ((lu - 0.42).abs() < 0.016 || (lu - 0.58).abs() < 0.016) {
+                    col = [0.96, 0.20, 0.12];
+                }
+
+                [col[0] + fine + med * 0.6, col[1] + fine + med * 0.6, col[2] + fine + med * 0.5]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: PIASTRA MUSO SCURA + 6 LENTI SENSORI HD ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = [0.08 + fine * 0.5, 0.10 + fine * 0.5, 0.08 + fine * 0.5];
+
+                // Cornice esterna corazzata con leggeri graffi metallici
+                if lu < 0.09 || lu > 0.91 || lv < 0.09 || lv > 0.91 {
+                    col = [0.22 + fine, 0.29 + fine, 0.20 + fine];
+                    if scratch > 0.72 {
+                        col = lerp3(col, [0.58, 0.64, 0.56], 0.55);
+                    }
+                } else if (lu - 0.5).abs() < 0.012 || (lv - 0.38).abs() < 0.009 {
+                    col = [0.04, 0.05, 0.04];
+                }
+
+                for &(sx, sy, sr, core, glow) in &sensors {
+                    let dx = lu - sx;
+                    let dy = lv - sy;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d < sr * 0.32 {
+                        // Punto bianco-caldo centrale della lente
+                        col = lerp3([1.0, 0.96, 0.90], core, d / (sr * 0.32));
+                    } else if d < sr * 0.62 {
+                        col = core;
+                    } else if d < sr * 1.55 {
+                        let t = 1.0 - (d - sr * 0.62) / (sr * 0.93);
+                        let k = t.clamp(0.0, 1.0).powf(1.55);
+                        col = lerp3(col, glow, k);
+                    }
+                    // Sottile ghiera metallica della lente
+                    if (d - sr * 0.72).abs() < 0.008 {
+                        col = lerp3(col, [0.36, 0.38, 0.36], 0.45);
+                    }
+                }
+                col
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: ALI & POD MOTORE MH CON NERVATURE, USURA & LUCI ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.30, 0.38, 0.26], [0.19, 0.25, 0.17], lu * 0.85);
+
+                let rib_u = (lu * 5.0).fract();
+                let rib_v = (lv * 6.0).fract();
+                if rib_u < 0.022 || rib_v < 0.022 {
+                    col = [0.09, 0.12, 0.09];
+                } else if (rib_u < 0.045 || rib_v < 0.045) && scratch > 0.60 {
+                    col = lerp3(col, [0.64, 0.70, 0.62], 0.55);
+                }
+
+                // Doppia banda tattica salvia usurata lungo la corda alare
+                if (lv - 0.50).abs() < 0.045 || (lv - 0.58).abs() < 0.015 {
+                    let fade = 0.45 + 0.35 * (1.0 - scratch);
+                    col = lerp3(col, [0.50, 0.58, 0.45], fade);
+                }
+
+                // Feritoie scure di sfogo sui pod motore
+                if lu > 0.24 && lu < 0.42 && lv > 0.22 && lv < 0.38 {
+                    let louver = (lv * 38.0).fract();
+                    if louver < 0.42 {
+                        col = [0.07, 0.09, 0.08];
+                    }
+                }
+
+                // Micro-luci di navigazione rosse/ambra vicino alla punta alare
+                if lu > 0.86 && lu < 0.93 && (lv - 0.24).abs() < 0.028 {
+                    col = [0.98, 0.18, 0.12];
+                } else if lu > 0.12 && lu < 0.18 && (lv - 0.82).abs() < 0.024 {
+                    col = [1.00, 0.64, 0.14];
+                }
+
+                [col[0] + fine + med * 0.5, col[1] + fine + med * 0.5, col[2] + fine + med * 0.4]
+            } else {
+                // --- BASSO-DX: CANNONI COASSIALI, TAMBURI & 7 UGELLI PULITI (SENZA FIAMME) ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 140.0, lv * 22.0) - 0.5) * 0.045;
+                let mut col = lerp3([0.14, 0.16, 0.18], [0.34, 0.37, 0.41], 1.0 - lv * 0.85);
+
+                // Anelli metallici e rigature di raffreddamento
+                let ring = (lv * 12.0).fract();
+                if ring < 0.085 {
+                    col = [0.07, 0.09, 0.11];
+                } else if ring < 0.13 {
+                    col = lerp3(col, [0.56, 0.60, 0.64], 0.35);
+                }
+
+                // Feritoie freno di bocca a meta canna
+                if lv > 0.42 && lv < 0.56 {
+                    let slot = (lu * 10.0).fract();
+                    if slot > 0.28 && slot < 0.72 && ring > 0.30 && ring < 0.72 {
+                        col = [0.05, 0.06, 0.07];
+                    }
+                }
+
+                // Leggera brunitura termica sull'orlo metallico degli ugelli (spenti, zero fiamme)
+                if lv < 0.16 {
+                    col = lerp3(col, [0.25, 0.22, 0.30], 0.52);
+                }
+                [col[0] + brush + fine * 0.5, col[1] + brush + fine * 0.5, col[2] + brush + fine * 0.5]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
 /// Genera `alien_probe_atlas.png` (512x512) ispirato a `immagini/sonda/sonda-aliena.jpg`:
 /// - Alto-SX: Corazza grigio-argento satinato / antracite stealth con pannelli e spie ambra
 /// - Alto-DX: Piastra muso nero-antracite con cluster di sensori rosso/ambra luminosi
@@ -1169,6 +1717,158 @@ fn generate_alien_cruiser_atlas(size: u32) -> RgbaImage {
                     col = lerp3(col, [0.22, 0.26, 0.36], 0.55);
                 }
                 [col[0] + brush, col[1] + brush, col[2] + brush]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `alien_cruiser_mh_atlas.png` (1024x1024) ad alta definizione per `corazzato_alieno_MH`:
+/// - Alto-SX: Corazza navale blu-acciaio/ardesia 8x10 con piastre sfalsate, rivetti, graffi chiari e micro-spie
+/// - Alto-DX: Trincee profonde con nervature, triple file di micro-finestre calde ambra/arancio e spie rosse
+/// - Basso-SX: Torrette e casematte corazzate grigio-blu con pannelli, rivetti e bande identificative
+/// - Basso-DX: Batteria 6 ugelli multi-stadio e canne in acciaio brunito spazzolato (ZERO fiamme)
+fn generate_alien_cruiser_mh_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 185.0, v * 185.0) - 0.5) * 0.034;
+            let n_med = (value_noise(u * 44.0, v * 44.0) - 0.5) * 0.045;
+            let wear = value_noise(u * 32.0, v * 32.0);
+            let streak = value_noise(u * 30.0, v * 150.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CORAZZA NAVALE BLU-ACCIAIO HD ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                // Sfumatura blu-ardesia scuro sul dorso/fianchi -> acciaio luminoso verso la pancia (come in foto)
+                let belly = ((lu - 0.5).abs() * 1.55).clamp(0.0, 1.0);
+                let mut col = lerp3([0.14, 0.21, 0.30], [0.42, 0.53, 0.65], belly);
+
+                let gx = lu * 8.0;
+                let gy = lv * 10.0;
+                let cell_id = (gx.floor() as i32) * 19 + (gy.floor() as i32) * 13;
+                let tint = (((cell_id & 3) as f32) - 1.5) * 0.024;
+                col = [col[0] + tint, col[1] + tint * 1.05, col[2] + tint * 1.15];
+
+                let px = gx.fract();
+                let py = gy.fract();
+                if px < 0.026 || py < 0.026 {
+                    col = [0.06, 0.08, 0.12];
+                } else if (px < 0.055 || py < 0.055) && wear > 0.48 {
+                    // Usura/graffi metallici chiari lungo gli spigoli delle grandi piastre
+                    col = lerp3(col, [0.76, 0.83, 0.90], (wear - 0.48) * 1.3);
+                } else {
+                    // Rivetti agli angoli delle piastre corazzate
+                    let rx = (px - 0.10).abs().min((px - 0.90).abs());
+                    let ry = (py - 0.10).abs().min((py - 0.90).abs());
+                    if rx * rx + ry * ry < 0.00055 {
+                        col = lerp3(col, [0.68, 0.76, 0.86], 0.55);
+                    }
+                    // Leggere scie di usura longitudinale
+                    if streak > 0.80 && wear > 0.55 {
+                        col = lerp3(col, [0.09, 0.13, 0.18], 0.35);
+                    }
+                }
+
+                // Micro-finestre ambra e spie rosse navali sparse sulle piastre
+                if py > 0.42 && py < 0.52 {
+                    if (cell_id % 5 == 0)
+                        && ((px > 0.20 && px < 0.27)
+                            || (px > 0.32 && px < 0.39)
+                            || (px > 0.44 && px < 0.51))
+                    {
+                        col = [1.00, 0.70, 0.18];
+                    } else if (cell_id % 7 == 0) && px > 0.72 && px < 0.79 {
+                        col = [0.98, 0.20, 0.14];
+                    }
+                }
+
+                [col[0] + n_fine + n_med * 0.4, col[1] + n_fine + n_med * 0.4, col[2] + n_fine + n_med * 0.4]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: TRINCEE LATERALI PROFONDE & LUCI AMBRA/ROSSE ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = [0.05 + n_fine * 0.4, 0.07 + n_fine * 0.4, 0.11 + n_fine * 0.4];
+
+                if lv < 0.12 || lv > 0.88 {
+                    col = [0.22 + n_fine, 0.29 + n_fine, 0.39 + n_fine];
+                } else {
+                    // Nervature verticali interne
+                    let rib = (lu * 16.0).fract();
+                    if rib < 0.09 {
+                        col = [0.13, 0.18, 0.25];
+                    }
+                    // 3 file fitte di micro-finestrelle e spie calde (effetto astronave capitale)
+                    let win_u = (lu * 32.0).fract();
+                    let win_idx = (lu * 32.0).floor() as i32;
+                    let row = if (lv - 0.28).abs() < 0.042 {
+                        1
+                    } else if (lv - 0.50).abs() < 0.042 {
+                        2
+                    } else if (lv - 0.72).abs() < 0.042 {
+                        3
+                    } else {
+                        0
+                    };
+                    if row > 0 && win_u > 0.24 && win_u < 0.74 {
+                        let h = hash2d(win_idx, row);
+                        if h > 0.48 {
+                            col = [1.00, 0.74, 0.24];
+                        } else if h > 0.34 {
+                            col = [0.98, 0.48, 0.12];
+                        } else if h < 0.15 {
+                            col = [0.98, 0.20, 0.14];
+                        }
+                    }
+                }
+                col
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: TORRETTE & CASEMATTE CORAZZATE ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.22, 0.29, 0.38], [0.40, 0.49, 0.59], 1.0 - lv * 0.65);
+
+                let sx = (lu * 6.0).fract();
+                let sy = (lv * 6.0).fract();
+                if sx < 0.028 || sy < 0.028 {
+                    col = [0.08, 0.11, 0.16];
+                } else if (sx < 0.05 || sy < 0.05) && wear > 0.55 {
+                    col = lerp3(col, [0.72, 0.79, 0.87], 0.45);
+                }
+                // Banda tattica chiara + micro-spia rossa sulla casamatta
+                if (lv - 0.24).abs() < 0.028 {
+                    col = lerp3(col, [0.64, 0.72, 0.82], 0.7);
+                } else if (lv - 0.72).abs() < 0.018 && (lu - 0.20).abs() < 0.022 {
+                    col = [0.98, 0.22, 0.14];
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else {
+                // --- BASSO-DX: 6 UGELLI MULTI-ANELLO & CANNE IN ACCIAIO BRUNITO (ZERO FIAMME) ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 125.0, lv * 18.0) - 0.5) * 0.042;
+                let mut col = lerp3([0.13, 0.16, 0.20], [0.40, 0.45, 0.52], 1.0 - lv * 0.85);
+
+                // Anelli di raffreddamento fitti sugli ugelli
+                let ring = (lv * 14.0).fract();
+                if ring < 0.09 {
+                    col = [0.06, 0.08, 0.11];
+                } else if ring < 0.17 {
+                    col = lerp3(col, [0.62, 0.68, 0.76], 0.35);
+                }
+                // Leggera brunitura termica blu-acciaio vicino alla campana di scarico (spenta, ZERO fiamme)
+                if lv < 0.20 {
+                    col = lerp3(col, [0.22, 0.28, 0.40], 0.55);
+                }
+                [col[0] + brush + n_fine * 0.4, col[1] + brush + n_fine * 0.4, col[2] + brush + n_fine * 0.4]
             };
 
             img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));

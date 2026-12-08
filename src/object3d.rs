@@ -124,7 +124,7 @@ pub fn sanitize_object_name(raw: &str) -> String {
     let mut prev_sep = false;
     for ch in raw.trim().chars() {
         if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
+            out.push(ch);
             prev_sep = false;
         } else if (ch == '_' || ch == '-' || ch.is_whitespace()) && !out.is_empty() && !prev_sep {
             out.push('_');
@@ -346,7 +346,10 @@ pub fn export_object_package_to(
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
-        MeshKind::TurretBase | MeshKind::TurretAssembly => ObjectAnchorsMeta {
+        MeshKind::TurretBase
+        | MeshKind::TurretBaseMH
+        | MeshKind::TurretAssembly
+        | MeshKind::TurretAssemblyMH => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, TURRET_MOUNT_HIGH_Y, 0.0]),
             aim_dir: Some([0.0, 1.0, 0.0]),
@@ -355,13 +358,13 @@ pub fn export_object_package_to(
                 [0.0, TURRET_MOUNT_HIGH_Y, 0.0],
             ]),
         },
-        MeshKind::LaserCannon => ObjectAnchorsMeta {
+        MeshKind::LaserCannon | MeshKind::LaserCannonMH => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, 2.06]),
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
-        MeshKind::LaserCannonRecoil => ObjectAnchorsMeta {
+        MeshKind::LaserCannonRecoil | MeshKind::LaserCannonRecoilMH => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, 1.74]),
             aim_dir: Some([0.0, 0.0, 1.0]),
@@ -373,15 +376,33 @@ pub fn export_object_package_to(
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
+        MeshKind::AlienFighterMH => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.02, 1.08]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
         MeshKind::AlienProbe => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.02, 0.96]),
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
+        MeshKind::AlienProbeMH => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.02, 0.99]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
         MeshKind::AlienCruiser => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: Some([0.0, 0.0, 2.08]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
+        MeshKind::AlienCruiserMH => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.0, 2.16]),
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
@@ -528,10 +549,26 @@ pub fn ensure_default_laser_tube_object() -> Result<PathBuf, String> {
     )?;
     let _ = ensure_builtin_object_folder(
         &root,
+        "caccia_alieno_MH",
+        MeshKind::AlienFighterMH,
+        TexturePreset::AlienFighterMHAtlas,
+        12,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
         "sonda_aliena",
         MeshKind::AlienProbe,
         TexturePreset::AlienProbeAtlas,
         6,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "sonda_aliena_MH",
+        MeshKind::AlienProbeMH,
+        TexturePreset::AlienProbeMHAtlas,
+        12,
         LaserTubeParams::default(),
     )?;
     let _ = ensure_builtin_object_folder(
@@ -544,10 +581,26 @@ pub fn ensure_default_laser_tube_object() -> Result<PathBuf, String> {
     )?;
     let _ = ensure_builtin_object_folder(
         &root,
+        "corazzato_alieno_MH",
+        MeshKind::AlienCruiserMH,
+        TexturePreset::AlienCruiserMHAtlas,
+        12,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
         "torretta",
         MeshKind::TurretBase,
         TexturePreset::TurretBaseAtlas,
         8,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "torretta_MH",
+        MeshKind::TurretBaseMH,
+        TexturePreset::TurretBaseMHAtlas,
+        16,
         LaserTubeParams::default(),
     )?;
     let _ = ensure_builtin_object_folder(
@@ -560,10 +613,26 @@ pub fn ensure_default_laser_tube_object() -> Result<PathBuf, String> {
     )?;
     let _ = ensure_builtin_object_folder(
         &root,
+        "cannone_MH",
+        MeshKind::LaserCannonMH,
+        TexturePreset::LaserCannonMHAtlas,
+        12,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
         "cannone_rinculo",
         MeshKind::LaserCannonRecoil,
         TexturePreset::LaserCannonAtlas,
         8,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "cannone_rinculo_MH",
+        MeshKind::LaserCannonRecoilMH,
+        TexturePreset::LaserCannonMHAtlas,
+        12,
         LaserTubeParams::default(),
     )?;
     Ok(default_dir)

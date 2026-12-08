@@ -1423,9 +1423,14 @@ mod tests {
         let dir = ensure_builtin_pngs(true).expect("Generazione PNG fallita");
         for preset in TexturePreset::BUILTIN {
             let loaded = load_preset_texture(preset, "").expect("Caricamento PNG fallito");
-            assert_eq!(loaded.width, 512);
-            assert_eq!(loaded.height, 512);
-            assert_eq!(loaded.rgba.len(), 512 * 512 * 4);
+            assert!(
+                loaded.width == 512 || loaded.width == 1024,
+                "Dimensione imprevista {} per {:?}",
+                loaded.width,
+                preset
+            );
+            assert_eq!(loaded.width, loaded.height);
+            assert_eq!(loaded.rgba.len(), (loaded.width * loaded.height * 4) as usize);
             let fname = preset.filename().unwrap();
             assert!(dir.join(fname).exists());
         }
