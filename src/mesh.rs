@@ -144,6 +144,9 @@ pub fn build_mesh(kind: MeshKind, segments: u32, laser_params: LaserTubeParams) 
         MeshKind::AlienProbeMH => build_alien_probe_mh(),
         MeshKind::AlienCruiser => build_alien_cruiser(),
         MeshKind::AlienCruiserMH => build_alien_cruiser_mh(),
+        MeshKind::Galatto => build_galatto(),
+        MeshKind::Daryl => build_daryl(),
+        MeshKind::Pachul => build_pachul(),
         MeshKind::Amanita => build_amanita(segs),
         MeshKind::Character => build_joystick_character(segs),
         MeshKind::Cube => build_cube_atlas(),
@@ -4327,6 +4330,1143 @@ fn build_alien_cruiser_mh() -> MeshData {
                 id: 3,
                 name: "6 Ugelli Multi-Anello (Basso-DX)".to_string(),
                 ui_color: [145, 165, 195],
+            },
+        ],
+    }
+}
+
+/// Cilindro/tubo chiuso tra due punti 3D arbitrari `p0 -> p1` (ideale per assali, cavi, spalle e antenne).
+#[allow(clippy::too_many_arguments)]
+fn push_tube_between(
+    verts: &mut Vec<TexturedVertex>,
+    indices: &mut Vec<u32>,
+    p0: Vec3,
+    p1: Vec3,
+    r0: f32,
+    r1: f32,
+    sides: u32,
+    uv_min: [f32; 2],
+    uv_max: [f32; 2],
+    color: [f32; 4],
+    part_id: u32,
+) {
+    let dir = p1 - p0;
+    if dir.length_squared() < 1e-8 {
+        return;
+    }
+    let axis = dir.normalize();
+    let ref_up = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let u_vec = axis.cross(ref_up).normalize();
+    let v_vec = axis.cross(u_vec).normalize();
+    let (u0, v0, u1, v1) = (uv_min[0], uv_min[1], uv_max[0], uv_max[1]);
+
+    let ring0: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            p0 + (u_vec * a.cos() + v_vec * a.sin()) * r0
+        })
+        .collect();
+    let ring1: Vec<Vec3> = (0..sides)
+        .map(|i| {
+            let a = (i as f32 / sides as f32) * TAU;
+            p1 + (u_vec * a.cos() + v_vec * a.sin()) * r1
+        })
+        .collect();
+
+    let mid_axis = (p0 + p1) * 0.5;
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let fu0 = u0 + (i as f32 / sides as f32) * (u1 - u0);
+        let fu1 = u0 + ((i + 1) as f32 / sides as f32) * (u1 - u0);
+        let mid = (ring0[i] + ring0[j] + ring1[i] + ring1[j]) * 0.25;
+        let out = mid - mid_axis;
+        push_quad_outward(
+            verts, indices,
+            ring0[i], ring0[j], ring1[j], ring1[i],
+            [fu0, v1], [fu1, v1], [fu1, v0], [fu0, v0],
+            out, color, part_id,
+        );
+    }
+
+    let u_mid = (u0 + u1) * 0.5;
+    let v_mid = (v0 + v1) * 0.5;
+    // Tappo p0 (-axis)
+    let c0 = push_vertex(verts, p0, -axis, [u_mid, v_mid], color, part_id);
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, ring0[i], -axis, [u0, v1], color, part_id);
+        let vj = push_vertex(verts, ring0[j], -axis, [u1, v1], color, part_id);
+        if (ring0[i] - p0).cross(ring0[j] - p0).dot(-axis) >= 0.0 {
+            indices.extend_from_slice(&[c0, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[c0, vj, vi]);
+        }
+    }
+    // Tappo p1 (+axis)
+    let c1 = push_vertex(verts, p1, axis, [u_mid, v_mid], color, part_id);
+    for i in 0..sides as usize {
+        let j = (i + 1) % sides as usize;
+        let vi = push_vertex(verts, ring1[i], axis, [u0, v0], color, part_id);
+        let vj = push_vertex(verts, ring1[j], axis, [u1, v0], color, part_id);
+        if (ring1[i] - p1).cross(ring1[j] - p1).dot(axis) >= 0.0 {
+            indices.extend_from_slice(&[c1, vi, vj]);
+        } else {
+            indices.extend_from_slice(&[c1, vj, vi]);
+        }
+    }
+}
+
+/// Costruisce il robot interstellare **Galatto** dedotto da `immagini/galatto/Galatto.jpeg`
+/// (escludendo completamente lo sfondo dell'officina spaziale):
+/// - Appoggio sui due cingoli a y = 0.0, altezza ~2.45 m, faccia sorridente rivolta verso +Z
+/// - 4 parti su singolo atlas HD 1024x1024 (`galatto_atlas.png`):
+///   0: Scafo bianco-grigio & piastre azzurre (Alto-SX)
+///   1: Faccia espressiva — grandi occhi ovali & sorriso (Alto-DX)
+///   2: Braccia laterali, luci ambra, griglie, antenne & parabola (Basso-SX)
+///   3: Cingoli, bacino, assali & cavi (Basso-DX)
+fn build_galatto() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let white_col = [0.80, 0.83, 0.85, 1.0];
+    let blue_col = [0.30, 0.51, 0.68, 1.0];
+    let face_col = [0.84, 0.87, 0.89, 1.0];
+    let amber_col = [1.00, 0.74, 0.22, 1.0];
+    let dark_col = [0.24, 0.27, 0.31, 1.0];
+
+    // Sotto-regioni UV nell'atlas 1024x1024:
+    let uv_white_min = [0.02, 0.02];
+    let uv_white_max = [0.23, 0.48];
+    let uv_blue_min = [0.27, 0.02];
+    let uv_blue_max = [0.48, 0.48];
+
+    let uv_amber_min = [0.02, 0.52];
+    let uv_amber_max = [0.23, 0.98];
+    let uv_vent_min = [0.27, 0.52];
+    let uv_vent_max = [0.48, 0.98];
+
+    let uv_tread_min = [0.52, 0.52];
+    let uv_tread_max = [0.98, 0.73];
+    let uv_metal_min = [0.52, 0.77];
+    let uv_metal_max = [0.98, 0.98];
+
+    // --- 1. TORSO CENTRALE SORRIDENTE (y = 0.42..1.18, x in [-0.36..0.36], z in [-0.28..0.28]) ---
+    let tx = 0.36_f32;
+    let ty0 = 0.42_f32;
+    let ty1 = 1.18_f32;
+    let tz = 0.28_f32;
+
+    // Faccia frontale (+Z): sorriso grande di Galatto (Alto-DX inferiore: u in 0.52..0.98, v in 0.26..0.48)
+    push_quad(
+        &mut verts, &mut indices,
+        Vec3::new(-tx, ty0, tz),
+        Vec3::new(tx, ty0, tz),
+        Vec3::new(tx, ty1, tz),
+        Vec3::new(-tx, ty1, tz),
+        [0.52, 0.48], [0.98, 0.48], [0.98, 0.26], [0.52, 0.26],
+        face_col, 1,
+    );
+    // Altre 5 facce del torso in corazza bianco-grigio (Alto-SX sinistra)
+    let torso_other_faces = [
+        // -Z Retro
+        (Vec3::new(tx, ty0, -tz), Vec3::new(-tx, ty0, -tz), Vec3::new(-tx, ty1, -tz), Vec3::new(tx, ty1, -tz)),
+        // +X Destra robot
+        (Vec3::new(tx, ty0, tz), Vec3::new(tx, ty0, -tz), Vec3::new(tx, ty1, -tz), Vec3::new(tx, ty1, tz)),
+        // -X Sinistra robot
+        (Vec3::new(-tx, ty0, -tz), Vec3::new(-tx, ty0, tz), Vec3::new(-tx, ty1, tz), Vec3::new(-tx, ty1, -tz)),
+        // +Y Sopra
+        (Vec3::new(-tx, ty1, tz), Vec3::new(tx, ty1, tz), Vec3::new(tx, ty1, -tz), Vec3::new(-tx, ty1, -tz)),
+        // -Y Sotto
+        (Vec3::new(-tx, ty0, -tz), Vec3::new(tx, ty0, -tz), Vec3::new(tx, ty0, tz), Vec3::new(-tx, ty0, tz)),
+    ];
+    for (a, b, c, d) in torso_other_faces {
+        push_quad(
+            &mut verts, &mut indices,
+            a, b, c, d,
+            [uv_white_min[0], uv_white_max[1]],
+            [uv_white_max[0], uv_white_max[1]],
+            [uv_white_max[0], uv_white_min[1]],
+            [uv_white_min[0], uv_white_min[1]],
+            white_col, 0,
+        );
+    }
+
+    // --- 2. DUE TORRI-OCCHI VERTICALI GEMELLE (y = 1.18..2.04, x = +/-0.21) ---
+    for &sign in &[1.0_f32, -1.0_f32] {
+        let cx = sign * 0.215;
+        // Corpo torre verticale bianco-grigio
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(cx, 1.61, 0.0),
+            Vec3::new(0.145, 0.43, 0.24),
+            uv_white_min, uv_white_max,
+            white_col, 0,
+        );
+
+        // Piastra corazzata azzurra inferiore sul lato esterno + fronte della torre
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(cx + sign * 0.035, 1.38, 0.02),
+            Vec3::new(0.125, 0.17, 0.23),
+            uv_blue_min, uv_blue_max,
+            blue_col, 0,
+        );
+
+        // Luce ambra verticale sul bordo interno-anteriore basso di ciascuna torre (come nella foto!)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(cx - sign * 0.11, 1.38, 0.235),
+            Vec3::new(0.038, 0.14, 0.028),
+            uv_amber_min, uv_amber_max,
+            amber_col, 2,
+        );
+
+        // Cornice oculare 3D sporgente + grande occhio ovale espressivo sul fronte (+Z)
+        let eye_y = 1.81;
+        let eye_hw = 0.118;
+        let eye_hh = 0.175;
+        let ez_back = 0.24;
+        let ez_front = 0.278;
+        // Cornice laterale scura sporgente dell'occhio
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(cx, eye_y, (ez_back + ez_front) * 0.5 - 0.004),
+            Vec3::new(eye_hw + 0.012, eye_hh + 0.012, (ez_front - ez_back) * 0.5),
+            uv_metal_min, uv_metal_max,
+            dark_col, 3,
+        );
+        // Faccia frontale occhio espressivo (Alto-DX superiore: u in 0.52..0.98, v in 0.02..0.24)
+        // Specchiamo u sul secondo occhio cosi entrambi guardano leggermente verso il centro-avanti
+        let (eu0, eu1) = if sign > 0.0 { (0.52, 0.98) } else { (0.98, 0.52) };
+        push_quad(
+            &mut verts, &mut indices,
+            Vec3::new(cx - eye_hw, eye_y - eye_hh, ez_front),
+            Vec3::new(cx + eye_hw, eye_y - eye_hh, ez_front),
+            Vec3::new(cx + eye_hw, eye_y + eye_hh, ez_front),
+            Vec3::new(cx - eye_hw, eye_y + eye_hh, ez_front),
+            [eu0, 0.24], [eu1, 0.24], [eu1, 0.02], [eu0, 0.02],
+            face_col, 1,
+        );
+    }
+
+    // Cappuccio superiore Torre +X (sinistra guardandolo in faccia): azzurro + doppia antenna con punta ambra
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.215, 2.085, 0.0),
+        Vec3::new(0.115, 0.045, 0.19),
+        uv_blue_min, uv_blue_max,
+        blue_col, 0,
+    );
+    // Antenna principale alta con punta luminosa ambra
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.26, 2.12, -0.06), Vec3::new(0.26, 2.38, -0.06),
+        0.014, 0.010, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.26, 2.37, -0.06), Vec3::new(0.26, 2.47, -0.06),
+        0.022, 0.012, 8, uv_amber_min, uv_amber_max, amber_col, 2,
+    );
+    // Seconda antennina corta accanto
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.31, 2.12, -0.10), Vec3::new(0.31, 2.28, -0.10),
+        0.011, 0.008, 6, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+
+    // Cappuccio superiore Torre -X (destra guardandolo in faccia): barra/calotta luminosa ambra!
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.215, 2.08, 0.0),
+        Vec3::new(0.118, 0.042, 0.195),
+        uv_amber_min, uv_amber_max,
+        amber_col, 2,
+    );
+
+    // --- 3. MODULO / CENTRALINA INCASSATA TRA LE DUE TORRI-OCCHI (x = 0, y = 1.18..1.72) ---
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 1.49, -0.02),
+        Vec3::new(0.075, 0.24, 0.16),
+        uv_metal_min, uv_metal_max,
+        dark_col, 3,
+    );
+    // Scatolino frontale con spia chiara + 3 cavetti verso il torso
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 1.38, 0.14),
+        Vec3::new(0.068, 0.095, 0.06),
+        uv_blue_min, uv_blue_max,
+        blue_col, 0,
+    );
+    for cx_w in [-0.04_f32, 0.0, 0.04] {
+        push_tube_between(
+            &mut verts, &mut indices,
+            Vec3::new(cx_w, 1.18, 0.14), Vec3::new(cx_w, 1.30, 0.14),
+            0.013, 0.013, 6, uv_metal_min, uv_metal_max, dark_col, 3,
+        );
+    }
+
+    // --- 4. BRACCIA / MODULI LATERALI INCLINATI, SPALLE, CAVI & PARABOLA ---
+    // Giunti cilindrici delle spalle che collegano il busto alle braccia
+    for &sign in &[1.0_f32, -1.0_f32] {
+        push_tube_between(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.34, 1.32, -0.02),
+            Vec3::new(sign * 0.52, 1.30, -0.02),
+            0.125, 0.115, 10,
+            uv_metal_min, uv_metal_max, dark_col, 3,
+        );
+    }
+
+    // Helper per un braccio leggermente inclinato verso l'esterno (parallelepipedo inclinato solido)
+    let push_tilted_arm = |verts: &mut Vec<TexturedVertex>,
+                           indices: &mut Vec<u32>,
+                           sign: f32,
+                           x_top: f32,
+                           x_bot: f32,
+                           y_bot: f32,
+                           y_top: f32,
+                           half_w: f32,
+                           half_d: f32| {
+        let p_in_bot = Vec3::new(sign * (x_bot - half_w), y_bot, 0.0);
+        let p_out_bot = Vec3::new(sign * (x_bot + half_w), y_bot, 0.0);
+        let p_out_top = Vec3::new(sign * (x_top + half_w), y_top, 0.0);
+        let p_in_top = Vec3::new(sign * (x_top - half_w), y_top, 0.0);
+        push_solid_slab(
+            verts, indices,
+            [p_in_bot, p_out_bot, p_out_top, p_in_top],
+            Vec3::new(0.0, 0.0, half_d),
+            uv_white_min, uv_white_max,
+            white_col, 0,
+        );
+    };
+
+    // BRACCIO +X (sinistra in foto: piu alto, cappuccio ambra, griglia alta, piastra blu + cavi)
+    push_tilted_arm(&mut verts, &mut indices, 1.0, 0.62, 0.56, 0.46, 1.72, 0.14, 0.21);
+    // Cappuccio luminoso ambra in cima al braccio +X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.62, 1.76, 0.0),
+        Vec3::new(0.10, 0.045, 0.14),
+        uv_amber_min, uv_amber_max,
+        amber_col, 2,
+    );
+    // Griglia di ventilazione alta frontale sul braccio +X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.61, 1.50, 0.215),
+        Vec3::new(0.09, 0.11, 0.025),
+        uv_vent_min, uv_vent_max,
+        dark_col, 2,
+    );
+    // Piastra corazzata azzurra sul fianco esterno del braccio +X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.75, 1.04, 0.0),
+        Vec3::new(0.035, 0.26, 0.17),
+        uv_blue_min, uv_blue_max,
+        blue_col, 0,
+    );
+    // Pannellino luminoso ambra basso sul braccio +X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.57, 0.66, 0.215),
+        Vec3::new(0.08, 0.045, 0.022),
+        uv_amber_min, uv_amber_max,
+        amber_col, 2,
+    );
+    // Cavo laterale curvo esterno sul braccio +X (3 segmenti)
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.76, 1.08, 0.04), Vec3::new(0.84, 0.88, 0.04),
+        0.026, 0.026, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.84, 0.88, 0.04), Vec3::new(0.72, 0.68, 0.04),
+        0.026, 0.026, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    // Cavetto superiore spalla +X -> torre +X
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.36, 1.62, -0.02), Vec3::new(0.52, 1.56, -0.02),
+        0.028, 0.028, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+
+    // BRACCIO -X (destra in foto: leggermente piu basso, antenna azzurra + parabola radar!)
+    push_tilted_arm(&mut verts, &mut indices, -1.0, 0.58, 0.53, 0.46, 1.52, 0.13, 0.19);
+    // Pannello strumenti ambra alto sul fronte del braccio -X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.57, 1.30, 0.195),
+        Vec3::new(0.075, 0.11, 0.022),
+        uv_amber_min, uv_amber_max,
+        amber_col, 2,
+    );
+    // Griglia ventilazione bassa sul fronte del braccio -X
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.54, 0.66, 0.195),
+        Vec3::new(0.08, 0.10, 0.022),
+        uv_vent_min, uv_vent_max,
+        dark_col, 2,
+    );
+    // Cavo laterale curvo esterno sul braccio -X
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.70, 0.96, 0.02), Vec3::new(-0.77, 0.78, 0.02),
+        0.024, 0.024, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.77, 0.78, 0.02), Vec3::new(-0.67, 0.62, 0.02),
+        0.024, 0.024, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    // Antenna con punta azzurra sopra il braccio -X
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.54, 1.52, 0.02), Vec3::new(-0.58, 1.76, 0.02),
+        0.013, 0.009, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.58, 1.75, 0.02), Vec3::new(-0.60, 1.85, 0.02),
+        0.022, 0.010, 8, uv_blue_min, uv_blue_max, blue_col, 0,
+    );
+    // Mini parabola radar tonda con stelo e puntale sopra il braccio -X (dettaglio iconico!)
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.62, 1.52, -0.02), Vec3::new(-0.66, 1.64, -0.02),
+        0.016, 0.016, 8, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+    // Coppetta conica della parabola inclinata verso l'alto-esterno
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.65, 1.63, -0.02), Vec3::new(-0.73, 1.71, 0.02),
+        0.025, 0.115, 12, uv_white_min, uv_white_max, white_col, 0,
+    );
+    // Puntale/ricevitore al centro della parabola
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.68, 1.66, 0.00), Vec3::new(-0.80, 1.76, 0.06),
+        0.010, 0.006, 6, uv_metal_min, uv_metal_max, dark_col, 3,
+    );
+
+    // --- 5. BACINO, ASSALI INCLINATI & DUE CINGOLI A TERRA (y = 0.00..0.42) ---
+    // Bacino inferiore blu/grigio sotto il torso
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.31, 0.0),
+        Vec3::new(0.24, 0.11, 0.21),
+        uv_blue_min, uv_blue_max,
+        blue_col, 0,
+    );
+    // Barra luminosa ambra frontale del bacino (come nella foto!)
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.34, 0.215),
+        Vec3::new(0.11, 0.032, 0.02),
+        uv_amber_min, uv_amber_max,
+        amber_col, 2,
+    );
+
+    // Due carrelli cingolati a terra (appoggio esatto a y = 0.00!)
+    for &sign in &[1.0_f32, -1.0_f32] {
+        let tx_c = sign * 0.42;
+
+        // Assale/braccetto cilindrico inclinato dal bacino al cingolo
+        push_tube_between(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.18, 0.26, 0.0),
+            Vec3::new(sign * 0.34, 0.15, 0.0),
+            0.048, 0.044, 8,
+            uv_metal_min, uv_metal_max, dark_col, 3,
+        );
+
+        // Nastro cingolato inferiore scuro (y = 0.00..0.13, lunghezza 0.62 m lungo Z)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(tx_c, 0.065, 0.02),
+            Vec3::new(0.135, 0.065, 0.29),
+            uv_tread_min, uv_tread_max,
+            dark_col, 3,
+        );
+        // Ruote/rulli arrotondati anteriore e posteriore del cingolo (toccano y = 0.00!)
+        for &rz in &[-0.27_f32, 0.31_f32] {
+            push_tube_between(
+                &mut verts, &mut indices,
+                Vec3::new(tx_c - 0.135, 0.072, rz),
+                Vec3::new(tx_c + 0.135, 0.072, rz),
+                0.072, 0.072, 10,
+                uv_tread_min, uv_tread_max, dark_col, 3,
+            );
+        }
+
+        // Parafango corazzato bianco-grigio smussato sopra il cingolo (y = 0.13..0.24)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(tx_c, 0.185, 0.02),
+            Vec3::new(0.145, 0.055, 0.31),
+            uv_white_min, uv_white_max,
+            white_col, 0,
+        );
+        // Spia luminosa ambra sul lato esterno del parafango del cingolo
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(tx_c + sign * 0.148, 0.185, 0.06),
+            Vec3::new(0.015, 0.024, 0.10),
+            uv_amber_min, uv_amber_max,
+            amber_col, 2,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Scafo Bianco & Blu (Alto-SX)".to_string(),
+                ui_color: [175, 205, 235],
+            },
+            PartInfo {
+                id: 1,
+                name: "Occhi & Sorriso (Alto-DX)".to_string(),
+                ui_color: [255, 235, 165],
+            },
+            PartInfo {
+                id: 2,
+                name: "Luci Ambra & Griglie (Basso-SX)".to_string(),
+                ui_color: [255, 185, 75],
+            },
+            PartInfo {
+                id: 3,
+                name: "Cingoli, Cavi & Assali (Basso-DX)".to_string(),
+                ui_color: [145, 160, 175],
+            },
+        ],
+    }
+}
+
+/// Costruisce il personaggio stilizzato **Daryl** dedotto da `immagini/daryl/Daryl.jpeg`
+/// (escludendo pianeti, cielo stellato e terreno desertico):
+/// - Appoggio sugli stivali a y = 0.0, altezza ~1.76 m, volto rivolto verso +Z
+/// - 4 parti su singolo atlas HD 1024x1024 (`daryl_atlas.png`):
+///   0: Testa, volto sorridente, gemma sulla fronte e orecchie (Alto-SX)
+///   1: Capelli dreadlocks raccolti in alto con anelli argento + treccina laterale (Alto-DX)
+///   2: Giacca spaziale bianco-crema, spallacci argento, bracciali, guanti & mantello (Basso-SX)
+///   3: Cintura con fibbia/borselli/fondina, pantaloni grigi, ginocchiere & stivali (Basso-DX)
+fn build_daryl() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let skin_col = [0.76, 0.54, 0.39, 1.0];
+    let hair_col = [0.16, 0.12, 0.10, 1.0];
+    let jacket_col = [0.85, 0.84, 0.79, 1.0];
+    let silver_col = [0.68, 0.72, 0.76, 1.0];
+    let pants_col = [0.34, 0.39, 0.44, 1.0];
+    let leather_col = [0.42, 0.31, 0.22, 1.0];
+
+    // Sotto-regioni UV nell'atlas 1024x1024:
+    // Alto-SX (0.00..0.50, 0.00..0.50): Testa/Volto (u centrato su +Z!)
+    // Alto-DX (0.50..1.00, 0.00..0.50): Dreadlocks (sinistra) + Anelli/Argento (destra)
+    let uv_hair_min = [0.52, 0.02];
+    let uv_hair_max = [0.74, 0.48];
+    let uv_silver_min = [0.77, 0.02];
+    let uv_silver_max = [0.98, 0.48];
+    // Basso-SX (0.00..0.50, 0.50..1.00): Giacca bianca fronte/zip (sinistra) + Mantello/Interno (destra)
+    let uv_jacket_min = [0.02, 0.52];
+    let uv_jacket_max = [0.24, 0.98];
+    let uv_cape_min = [0.26, 0.52];
+    let uv_cape_max = [0.48, 0.98];
+    // Basso-DX (0.50..1.00, 0.50..1.00): Pantaloni grigi (sinistra) + Cuoio stivali/cintura (destra)
+    let uv_pants_min = [0.52, 0.52];
+    let uv_pants_max = [0.74, 0.98];
+    let uv_leather_min = [0.76, 0.52];
+    let uv_leather_max = [0.98, 0.98];
+
+    // --- 1. TESTA ELLISSOIDALE CON VOLTO CENTRATO SU +Z (y = 0.98..1.52) ---
+    let head_center = Vec3::new(0.0, 1.25, 0.0);
+    let head_radii = Vec3::new(0.265, 0.275, 0.255);
+    let h_segs = 22u32;
+    let h_rings = 14u32;
+    let h_stride = h_segs + 1;
+    let h_base = verts.len() as u32;
+
+    for ri in 0..=h_rings {
+        let vf = ri as f32 / h_rings as f32;
+        let phi = (1.0 - vf) * PI; // 0=sud, 1=nord
+        let sp = phi.sin();
+        let cp = phi.cos();
+        let v = 0.02 + (1.0 - vf) * 0.46;
+
+        for si in 0..=h_segs {
+            let uf = si as f32 / h_segs as f32;
+            // theta = 0 al centro uf=0.5 -> +Z! Invertiamo u cosi sinistra in foto (+X) corrisponde a u piccolo
+            let theta = (uf - 0.5) * TAU;
+            let nx = sp * theta.sin();
+            let ny = cp;
+            let nz = sp * theta.cos();
+            let pos = head_center + Vec3::new(nx * head_radii.x, ny * head_radii.y, nz * head_radii.z);
+            let normal = Vec3::new(nx / head_radii.x, ny / head_radii.y, nz / head_radii.z).normalize();
+            let u = 0.48 - uf * 0.46;
+            push_vertex(&mut verts, pos, normal, [u, v], skin_col, 0);
+        }
+    }
+    for ri in 0..h_rings {
+        for si in 0..h_segs {
+            let a = h_base + ri * h_stride + si;
+            let b = a + 1;
+            let c = a + h_stride + 1;
+            let d = a + h_stride;
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+
+    // Due orecchie laterali + orecchino argento sull'orecchio sinistro (-X, destra in foto)
+    for &sign in &[1.0_f32, -1.0_f32] {
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.268, 1.21, -0.02),
+            0.058, 10, 7,
+            [0.20, 0.34], [0.30, 0.42],
+            skin_col, 0,
+        );
+    }
+    push_uv_sphere_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.295, 1.16, -0.01),
+        0.018, 8, 6,
+        uv_silver_min, uv_silver_max,
+        silver_col, 1,
+    );
+
+    // Piccola gemma/rombo d'argento 3D in mezzo alla fronte!
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 1.375, 0.242),
+        Vec3::new(0.022, 0.036, 0.016),
+        uv_silver_min, uv_silver_max,
+        silver_col, 1,
+    );
+
+    // Collo (y = 0.94..1.05)
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, 0.0, 0.93, 1.04, 0.088, 0.082, 10,
+        [0.20, 0.36], [0.30, 0.44],
+        skin_col, 0,
+    );
+
+    // --- 2. CAPELLI DREADLOCKS RACCOLTI IN ALTO + ANELLI ARGENTO + TRECCINA LATERALE ---
+    // Calotta superiore dei capelli / base treccine
+    push_uv_sphere_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 1.38, -0.035),
+        0.245, 14, 9,
+        uv_hair_min, uv_hair_max,
+        hair_col, 1,
+    );
+    // Fascia/laccio che raccoglie la crocchia alta di dreadlocks
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(-0.02, 1.56, -0.06),
+        Vec3::new(-0.04, 1.62, -0.09),
+        0.105, 0.095, 12,
+        uv_silver_min, uv_silver_max,
+        silver_col, 1,
+    );
+    // 8 dreadlocks folti che sbucano dal nodo superiore verso l'alto e leggermente indietro-destra
+    let dread_tips: [(Vec3, Vec3, bool); 8] = [
+        (Vec3::new(0.02, 1.60, -0.05), Vec3::new(0.06, 1.75, -0.02), true),
+        (Vec3::new(-0.04, 1.61, -0.06), Vec3::new(-0.08, 1.78, -0.04), true),
+        (Vec3::new(-0.07, 1.60, -0.08), Vec3::new(-0.18, 1.74, -0.10), false),
+        (Vec3::new(-0.09, 1.58, -0.09), Vec3::new(-0.24, 1.66, -0.14), true),
+        (Vec3::new(-0.08, 1.55, -0.11), Vec3::new(-0.23, 1.55, -0.20), false),
+        (Vec3::new(0.05, 1.58, -0.08), Vec3::new(0.14, 1.72, -0.12), false),
+        (Vec3::new(0.00, 1.59, -0.10), Vec3::new(0.02, 1.73, -0.20), true),
+        (Vec3::new(-0.06, 1.54, -0.12), Vec3::new(-0.14, 1.46, -0.25), false),
+    ];
+    for (p0, p1, has_ring) in dread_tips {
+        let mid = (p0 + p1) * 0.5 + Vec3::new(0.0, 0.03, 0.0);
+        push_tube_between(
+            &mut verts, &mut indices,
+            p0, mid, 0.036, 0.032, 8, uv_hair_min, uv_hair_max, hair_col, 1,
+        );
+        push_tube_between(
+            &mut verts, &mut indices,
+            mid, p1, 0.032, 0.020, 8, uv_hair_min, uv_hair_max, hair_col, 1,
+        );
+        if has_ring {
+            let r_a = mid.lerp(p1, 0.25);
+            let r_b = mid.lerp(p1, 0.52);
+            push_tube_between(
+                &mut verts, &mut indices,
+                r_a, r_b, 0.035, 0.033, 8, uv_silver_min, uv_silver_max, silver_col, 1,
+            );
+        }
+    }
+    // Lunga treccina frontale caratteristica sul lato +X (sinistra in foto) con 2 anelli d'argento!
+    let braid_pts = [
+        Vec3::new(0.19, 1.47, 0.14),
+        Vec3::new(0.28, 1.36, 0.15),
+        Vec3::new(0.30, 1.20, 0.13),
+        Vec3::new(0.28, 1.06, 0.11),
+    ];
+    for w in braid_pts.windows(2) {
+        push_tube_between(
+            &mut verts, &mut indices,
+            w[0], w[1], 0.028, 0.024, 8, uv_hair_min, uv_hair_max, hair_col, 1,
+        );
+    }
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.27, 1.36, 0.15), Vec3::new(0.29, 1.31, 0.145),
+        0.033, 0.033, 8, uv_silver_min, uv_silver_max, silver_col, 1,
+    );
+    push_tube_between(
+        &mut verts, &mut indices,
+        Vec3::new(0.29, 1.13, 0.12), Vec3::new(0.285, 1.09, 0.115),
+        0.030, 0.030, 8, uv_silver_min, uv_silver_max, silver_col, 1,
+    );
+
+    // --- 3. GIACCA SPAZIALE BIANCO-CREMA, SPALLACCI, BRACCIA & MANTELLO (y = 0.56..0.98) ---
+    // Torso giacca (fronte +Z mappato su uv_jacket con zip centrale e tasche!)
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.77, 0.0),
+        Vec3::new(0.20, 0.19, 0.135),
+        uv_jacket_min, uv_jacket_max,
+        jacket_col, 2,
+    );
+    // Colletto alto aperto attorno al collo
+    push_mini_cyl_y_closed(
+        &mut verts, &mut indices,
+        0.0, -0.01, 0.94, 1.01, 0.135, 0.142, 12,
+        uv_jacket_min, uv_jacket_max,
+        jacket_col, 2,
+    );
+    // Due spallacci corazzati argento sulle spalle + braccia con bracciali e guanti
+    for &sign in &[1.0_f32, -1.0_f32] {
+        // Spallaccio metallico argento
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.23, 0.935, 0.0),
+            Vec3::new(0.085, 0.042, 0.12),
+            uv_silver_min, uv_silver_max,
+            silver_col, 1,
+        );
+        // Manica superiore bianco-crema
+        let p_shoulder = Vec3::new(sign * 0.23, 0.90, 0.0);
+        let p_elbow = Vec3::new(sign * 0.32, 0.73, 0.01);
+        let p_wrist = Vec3::new(sign * 0.36, 0.56, 0.04);
+        push_tube_between(
+            &mut verts, &mut indices,
+            p_shoulder, p_elbow, 0.072, 0.064, 10,
+            uv_jacket_min, uv_jacket_max, jacket_col, 2,
+        );
+        // Bracciale corazzato argento/scuro sull'avambraccio
+        push_tube_between(
+            &mut verts, &mut indices,
+            p_elbow, p_wrist, 0.068, 0.056, 10,
+            uv_silver_min, uv_silver_max, silver_col, 1,
+        );
+        // Mano/guanto senza dita scuro + punta dita pelle
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            p_wrist + Vec3::new(sign * 0.01, -0.04, 0.01),
+            0.052, 10, 7,
+            uv_leather_min, uv_leather_max, leather_col, 3,
+        );
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            p_wrist + Vec3::new(sign * 0.015, -0.085, 0.02),
+            0.036, 8, 6,
+            [0.20, 0.34], [0.30, 0.42], skin_col, 0,
+        );
+    }
+
+    // Mantello spaziale svolazzante dietro la schiena (3 bande curve verso dietro e lato -X)
+    let cape_rows: [(f32, f32, f32, f32); 4] = [
+        // (y, z, x_left(+X), x_right(-X))
+        (0.92, -0.14, 0.21, -0.22),
+        (0.72, -0.23, 0.24, -0.34),
+        (0.50, -0.34, 0.26, -0.46),
+        (0.32, -0.42, 0.22, -0.54),
+    ];
+    for r in 0..3 {
+        let (y0, z0, xl0, xr0) = cape_rows[r];
+        let (y1, z1, xl1, xr1) = cape_rows[r + 1];
+        let corners = [
+            Vec3::new(xr0, y0, z0),
+            Vec3::new(xl0, y0, z0),
+            Vec3::new(xl1, y1, z1),
+            Vec3::new(xr1, y1, z1),
+        ];
+        push_solid_slab(
+            &mut verts, &mut indices,
+            corners, Vec3::new(0.0, 0.0, 0.016),
+            uv_cape_min, uv_cape_max,
+            jacket_col, 2,
+        );
+    }
+
+    // --- 4. CINTURA CON BORSELLI/FONDINA, PANTALONI, GINOCCHIERE & STIVALI (y = 0.00..0.62) ---
+    // Cintura marrone
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.58, 0.0),
+        Vec3::new(0.215, 0.048, 0.15),
+        uv_leather_min, uv_leather_max,
+        leather_col, 3,
+    );
+    // Fibbia metallica argento centrale
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.58, 0.155),
+        Vec3::new(0.062, 0.048, 0.022),
+        uv_silver_min, uv_silver_max,
+        silver_col, 1,
+    );
+    // Due borselli marroni sul fianco sinistro (-X, destra in foto)
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.14, 0.56, 0.145),
+        Vec3::new(0.052, 0.065, 0.045),
+        uv_leather_min, uv_leather_max,
+        leather_col, 3,
+    );
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(-0.22, 0.56, 0.08),
+        Vec3::new(0.048, 0.062, 0.048),
+        uv_leather_min, uv_leather_max,
+        leather_col, 3,
+    );
+    // Fondina laterale sulla coscia destra (+X, sinistra in foto)
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.22, 0.47, 0.04),
+        Vec3::new(0.042, 0.095, 0.055),
+        uv_leather_min, uv_leather_max,
+        leather_col, 3,
+    );
+
+    // Bacino pantaloni grigio-ardesia
+    push_box_part(
+        &mut verts, &mut indices,
+        Vec3::new(0.0, 0.50, 0.0),
+        Vec3::new(0.20, 0.075, 0.135),
+        uv_pants_min, uv_pants_max,
+        pants_col, 3,
+    );
+
+    // Due gambe + ginocchiere argento + stivali marroni a terra (y = 0.00!)
+    for &sign in &[1.0_f32, -1.0_f32] {
+        let lx = sign * 0.125;
+        // Gamba pantaloni (y = 0.21..0.48)
+        push_mini_cyl_y_closed(
+            &mut verts, &mut indices,
+            lx, 0.0, 0.21, 0.48, 0.078, 0.092, 10,
+            uv_pants_min, uv_pants_max,
+            pants_col, 3,
+        );
+        // Ginocchiera metallica argento frontale
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(lx, 0.34, 0.088),
+            Vec3::new(0.055, 0.058, 0.028),
+            uv_silver_min, uv_silver_max,
+            silver_col, 1,
+        );
+        // Gambale stivale marrone (y = 0.07..0.24)
+        push_mini_cyl_y_closed(
+            &mut verts, &mut indices,
+            lx, 0.0, 0.07, 0.24, 0.076, 0.086, 10,
+            uv_leather_min, uv_leather_max,
+            leather_col, 3,
+        );
+        // Piede / suola stivale piatto a terra (y = 0.00..0.085, sporgente verso +Z)
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(lx, 0.042, 0.045),
+            Vec3::new(0.082, 0.042, 0.135),
+            uv_leather_min, uv_leather_max,
+            leather_col, 3,
+        );
+        // Fascetta metallica argento sul collo dello stivale
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(lx, 0.082, 0.085),
+            Vec3::new(0.084, 0.022, 0.036),
+            uv_silver_min, uv_silver_max,
+            silver_col, 1,
+        );
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Testa & Volto (Alto-SX)".to_string(),
+                ui_color: [235, 185, 145],
+            },
+            PartInfo {
+                id: 1,
+                name: "Dreadlocks & Argento (Alto-DX)".to_string(),
+                ui_color: [165, 150, 140],
+            },
+            PartInfo {
+                id: 2,
+                name: "Giacca & Mantello (Basso-SX)".to_string(),
+                ui_color: [230, 230, 220],
+            },
+            PartInfo {
+                id: 3,
+                name: "Pantaloni, Cintura & Stivali (Basso-DX)".to_string(),
+                ui_color: [155, 130, 105],
+            },
+        ],
+    }
+}
+
+/// Costruisce la creatura aliena **Pachul** dedotta da `immagini/pachul/Pachul.jpeg`
+/// (escludendo cielo stellato, piante luminescenti e terreno):
+/// - Corpo morbido a campana/goccia ondulata nero-antracite lucido con micro-stelline
+/// - Due occhietti lucidi ovali + grande **X bianca luminosa** in rilievo frontale (+Z)
+/// - Due antennine ricurve con pallina in cima + due zampette palmate a 3 dita a y = 0.0.
+fn build_pachul() -> MeshData {
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+
+    let body_col = [0.16, 0.17, 0.22, 1.0];
+    let x_col = [0.94, 0.96, 1.00, 1.0];
+    let eye_col = [0.10, 0.12, 0.16, 1.0];
+
+    let uv_x_min = [0.54, 0.04];
+    let uv_x_max = [0.96, 0.46];
+    let uv_ant_min = [0.04, 0.54];
+    let uv_ant_max = [0.46, 0.96];
+    let uv_foot_min = [0.54, 0.54];
+    let uv_foot_max = [0.96, 0.96];
+
+    // --- 1. CORPO A CAMPANA/GOCCIA ONDULATA (y = 0.22..1.24, 24 segmenti) ---
+    let segs = 24u32;
+    let stride = segs + 1;
+    // Profilo dal bordo inferiore ondulato fino alla cima tonda: (raggio, y, v_norm)
+    let profile: [(f32, f32, f32); 10] = [
+        (0.455, 0.26, 1.00), // orlo inferiore largo e ondulato
+        (0.435, 0.36, 0.90),
+        (0.405, 0.50, 0.76),
+        (0.390, 0.66, 0.60),
+        (0.382, 0.82, 0.44),
+        (0.362, 0.96, 0.30),
+        (0.315, 1.09, 0.18),
+        (0.225, 1.18, 0.09),
+        (0.115, 1.23, 0.04),
+        (0.000, 1.25, 0.00), // cupola cima
+    ];
+    let rings = profile.len();
+    let body_base = verts.len() as u32;
+
+    for (ri, &(r, y, v_norm)) in profile.iter().enumerate() {
+        let (r_prev, y_prev, _) = profile[ri.saturating_sub(1)];
+        let (r_next, y_next, _) = profile[(ri + 1).min(rings - 1)];
+        let dr = r_next - r_prev;
+        let dy = y_next - y_prev;
+        let (nr, ny) = if ri == rings - 1 {
+            (0.0, 1.0)
+        } else {
+            let l = (dy * dy + dr * dr).sqrt().max(0.0001);
+            (dy / l, -dr / l)
+        };
+
+        // Ampiezza ondulazione organica massima sul bordo inferiore, zero in cima
+        let skirt_k = (1.0 - (ri as f32 / 3.5)).clamp(0.0, 1.0);
+
+        for si in 0..=segs {
+            let uf = si as f32 / segs as f32;
+            // theta = 0 al centro uf=0.5 -> +Z!
+            let theta = (uf - 0.5) * TAU;
+            let st = theta.sin();
+            let ct = theta.cos();
+
+            // 5 onde morbide lungo l'orlo + piccolo lobo laterale sinistro (+X, come nella foto!)
+            let wave_r = ((theta * 5.0).cos() * 0.036 + ((theta - 1.35).cos().max(0.0).powi(3)) * 0.11) * skirt_k;
+            let wave_y = ((theta * 5.0).sin() * 0.030) * skirt_k;
+
+            let rr = (r + wave_r).max(0.0);
+            // Leggermente piu profondo in Z/X per morbidezza organica
+            let pos = Vec3::new(rr * 1.04 * st, y + wave_y, rr * 0.96 * ct);
+            let normal = Vec3::new(nr * st, ny, nr * ct).normalize_or_zero();
+
+            // Alto-SX (0.02..0.48, 0.02..0.48) con fronte +Z centrato a u=0.25!
+            let u = 0.48 - uf * 0.46;
+            let v = 0.02 + v_norm * 0.46;
+            push_vertex(&mut verts, pos, normal, [u, v], body_col, 0);
+        }
+    }
+    for ri in 0..(rings - 1) as u32 {
+        for si in 0..segs {
+            let a = body_base + ri * stride + si;
+            let b = a + 1;
+            let c = a + stride + 1;
+            let d = a + stride;
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+
+    // Chiusura inferiore morbida del corpo (y = 0.25)
+    let bot_c = push_vertex(&mut verts, Vec3::new(0.0, 0.26, 0.0), Vec3::NEG_Y, [0.25, 0.45], body_col, 0);
+    let bot_ring = verts.len() as u32;
+    for si in 0..=segs {
+        let uf = si as f32 / segs as f32;
+        let theta = (uf - 0.5) * TAU;
+        let st = theta.sin();
+        let ct = theta.cos();
+        let wave_r = (theta * 5.0).cos() * 0.036 + ((theta - 1.35).cos().max(0.0).powi(3)) * 0.11;
+        let wave_y = (theta * 5.0).sin() * 0.030;
+        let rr = 0.455 + wave_r;
+        push_vertex(
+            &mut verts,
+            Vec3::new(rr * 1.04 * st, 0.26 + wave_y, rr * 0.96 * ct),
+            Vec3::NEG_Y,
+            [0.48 - uf * 0.46, 0.48],
+            body_col,
+            0,
+        );
+    }
+    for si in 0..segs {
+        indices.extend_from_slice(&[bot_c, bot_ring + si + 1, bot_ring + si]);
+    }
+
+    // --- 2. GRANDE X BIANCA LUMINOSA IN RILIEVO MORBIDO + DUE OCCHIETTI 3D (Alto-DX) ---
+    // Due barre arrotondate incrociate a X adagiate sulla curva frontale (+Z)
+    let x_bars: [(Vec3, Vec3); 2] = [
+        (Vec3::new(-0.18, 0.58, 0.35), Vec3::new(0.18, 0.88, 0.33)),
+        (Vec3::new(0.18, 0.58, 0.35), Vec3::new(-0.18, 0.88, 0.33)),
+    ];
+    for (p0, p1) in x_bars {
+        let mid = (p0 + p1) * 0.5 + Vec3::new(0.0, 0.0, 0.035);
+        push_tube_between(
+            &mut verts, &mut indices,
+            p0, mid, 0.052, 0.056, 10, uv_x_min, uv_x_max, x_col, 1,
+        );
+        push_tube_between(
+            &mut verts, &mut indices,
+            mid, p1, 0.056, 0.052, 10, uv_x_min, uv_x_max, x_col, 1,
+        );
+    }
+
+    // Due occhietti ovali lucidi sporgenti sopra la X (con riflesso bianco sull'atlas!)
+    for &sign in &[1.0_f32, -1.0_f32] {
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.145, 0.99, 0.315),
+            0.048, 12, 8,
+            [0.72, 0.72], [0.96, 0.96],
+            eye_col, 3,
+        );
+        // Puntino luce bianco sull'occhietto (piccolissima microsfera luminosa davanti in alto!)
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.145 + 0.015, 1.008, 0.356),
+            0.014, 8, 6,
+            uv_x_min, uv_x_max,
+            x_col, 1,
+        );
+    }
+
+    // --- 3. DUE ANTENNINE RICURVE CON PALLINA IN CIMA (Basso-SX) ---
+    for &sign in &[1.0_f32, -1.0_f32] {
+        let ant_pts = [
+            Vec3::new(sign * 0.10, 1.20, 0.04),
+            Vec3::new(sign * 0.16, 1.32, 0.06),
+            Vec3::new(sign * 0.19, 1.44, 0.05),
+            Vec3::new(sign * 0.15, 1.52, 0.04),
+        ];
+        for (idx, w) in ant_pts.windows(2).enumerate() {
+            let r0 = 0.036 - idx as f32 * 0.004;
+            let r1 = 0.032 - idx as f32 * 0.004;
+            push_tube_between(
+                &mut verts, &mut indices,
+                w[0], w[1], r0, r1, 10, uv_ant_min, uv_ant_max, body_col, 2,
+            );
+        }
+        // Pallina tonda lucida in cima all'antennina
+        push_uv_sphere_part(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.14, 1.545, 0.04),
+            0.054, 12, 8,
+            uv_ant_min, uv_ant_max, body_col, 2,
+        );
+    }
+
+    // --- 4. DUE ZAMPETTE PALMATE A 3 DITA A TERRA (y = 0.00..0.28, Basso-DX) ---
+    for &sign in &[1.0_f32, -1.0_f32] {
+        let fx = sign * 0.22;
+        // Gambetta tozza verticale leggermente divaricata
+        push_tube_between(
+            &mut verts, &mut indices,
+            Vec3::new(sign * 0.19, 0.28, 0.0),
+            Vec3::new(fx, 0.05, 0.01),
+            0.072, 0.064, 10,
+            uv_foot_min, uv_foot_max, body_col, 3,
+        );
+        // Tallone/palmo del piede che tocca esattamente y = 0.00
+        push_box_part(
+            &mut verts, &mut indices,
+            Vec3::new(fx, 0.032, 0.04),
+            Vec3::new(0.085, 0.032, 0.085),
+            uv_foot_min, uv_foot_max, body_col, 3,
+        );
+        // 3 dita a raggiera con polpastrello arrotondato (appoggio a y = 0.00!)
+        let toe_angles: [f32; 3] = [-0.45, 0.10, 0.68];
+        for &ang in &toe_angles {
+            let a = sign * ang;
+            let dir = Vec3::new(a.sin(), 0.0, a.cos());
+            let base_p = Vec3::new(fx, 0.030, 0.05) + dir * 0.04;
+            let tip_p = Vec3::new(fx, 0.028, 0.05) + dir * 0.21;
+            push_tube_between(
+                &mut verts, &mut indices,
+                base_p, tip_p, 0.030, 0.024, 8,
+                uv_foot_min, uv_foot_max, body_col, 3,
+            );
+            push_uv_sphere_part(
+                &mut verts, &mut indices,
+                tip_p, 0.028, 8, 6,
+                uv_foot_min, uv_foot_max, body_col, 3,
+            );
+        }
+    }
+
+    MeshData {
+        vertices: verts,
+        indices,
+        parts: vec![
+            PartInfo {
+                id: 0,
+                name: "Corpo Cosmico (Alto-SX)".to_string(),
+                ui_color: [115, 130, 175],
+            },
+            PartInfo {
+                id: 1,
+                name: "X Luminosa & Riflessi (Alto-DX)".to_string(),
+                ui_color: [235, 245, 255],
+            },
+            PartInfo {
+                id: 2,
+                name: "Antennine (Basso-SX)".to_string(),
+                ui_color: [160, 150, 210],
+            },
+            PartInfo {
+                id: 3,
+                name: "Occhi & Zampette (Basso-DX)".to_string(),
+                ui_color: [125, 165, 195],
             },
         ],
     }

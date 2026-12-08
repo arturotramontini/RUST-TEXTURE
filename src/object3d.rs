@@ -406,6 +406,24 @@ pub fn export_object_package_to(
             aim_dir: Some([0.0, 0.0, 1.0]),
             mounts: None,
         },
+        MeshKind::Galatto => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 1.81, 0.28]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
+        MeshKind::Daryl => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 1.24, 0.27]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
+        MeshKind::Pachul => ObjectAnchorsMeta {
+            pivot: [0.0, 0.0, 0.0],
+            muzzle: Some([0.0, 0.72, 0.40]),
+            aim_dir: Some([0.0, 0.0, 1.0]),
+            mounts: None,
+        },
         _ => ObjectAnchorsMeta {
             pivot: [0.0, 0.0, 0.0],
             muzzle: None,
@@ -633,6 +651,30 @@ pub fn ensure_default_laser_tube_object() -> Result<PathBuf, String> {
         MeshKind::LaserCannonRecoilMH,
         TexturePreset::LaserCannonMHAtlas,
         12,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "galatto",
+        MeshKind::Galatto,
+        TexturePreset::GalattoAtlas,
+        12,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "daryl",
+        MeshKind::Daryl,
+        TexturePreset::DarylAtlas,
+        14,
+        LaserTubeParams::default(),
+    )?;
+    let _ = ensure_builtin_object_folder(
+        &root,
+        "pachul",
+        MeshKind::Pachul,
+        TexturePreset::PachulAtlas,
+        24,
         LaserTubeParams::default(),
     )?;
     Ok(default_dir)

@@ -178,6 +178,9 @@ pub fn generate_preset_image(preset: TexturePreset) -> RgbaImage {
         TexturePreset::AlienProbeMHAtlas => generate_alien_probe_mh_atlas(1024),
         TexturePreset::AlienCruiserAtlas => generate_alien_cruiser_atlas(512),
         TexturePreset::AlienCruiserMHAtlas => generate_alien_cruiser_mh_atlas(1024),
+        TexturePreset::GalattoAtlas => generate_galatto_atlas(1024),
+        TexturePreset::DarylAtlas => generate_daryl_atlas(1024),
+        TexturePreset::PachulAtlas => generate_pachul_atlas(1024),
         TexturePreset::AmanitaAtlas => generate_amanita_atlas(512),
         TexturePreset::CharacterAtlas => generate_character_atlas(512),
         TexturePreset::CubeAtlas => generate_cube_atlas(512),
@@ -1869,6 +1872,554 @@ fn generate_alien_cruiser_mh_atlas(size: u32) -> RgbaImage {
                     col = lerp3(col, [0.22, 0.28, 0.40], 0.55);
                 }
                 [col[0] + brush + n_fine * 0.4, col[1] + brush + n_fine * 0.4, col[2] + brush + n_fine * 0.4]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `galatto_atlas.png` (1024x1024) per il robot interstellare **Galatto**
+/// ispirato a `immagini/galatto/Galatto.jpeg`:
+/// - Alto-SX (sinistra): corazza bianco-grigio industriale vissuta con pannelli, rivetti e leggere tracce di ruggine
+/// - Alto-SX (destra): piastre corazzate azzurro avio con feritoie di ventilazione
+/// - Alto-DX (sopra): occhio ovale espressivo con palpebra simpatica, iride azzurro-acciaio e riflesso
+/// - Alto-DX (sotto): piastra frontale del busto con grande sorriso aperto, denti bianchi, bulloni e placca blu sul mento
+/// - Basso-SX (sinistra): luci/cappucci ambra-oro caldo luminoso
+/// - Basso-SX (destra): griglie di ventilazione a lamelle scure
+/// - Basso-DX (sopra): battistrada scuro dei cingoli con tacchetti
+/// - Basso-DX (sotto): metallo scuro spazzolato per assali, spalle e cavi
+fn generate_galatto_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 170.0, v * 170.0) - 0.5) * 0.032;
+            let n_med = (value_noise(u * 42.0, v * 42.0) - 0.5) * 0.055;
+            let rust_noise = value_noise(u * 30.0, v * 30.0);
+
+            let rgb = if u < 0.25 && v < 0.5 {
+                // --- ALTO-SX (SINISTRA): CORAZZA BIANCO-GRIGIO INDUSTRIALE CON PATINA ---
+                let lu = (u / 0.25).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.84, 0.87, 0.89], [0.68, 0.72, 0.76], lv * 0.65);
+
+                let px = (lu * 3.0).fract();
+                let py = (lv * 5.0).fract();
+                if px < 0.030 || py < 0.025 {
+                    col = [0.22, 0.26, 0.30];
+                } else if (px < 0.075 || py < 0.065) && rust_noise > 0.56 {
+                    // Leggere tracce di ruggine calda ai bordi dei pannelli (stile illustrato di Galatto!)
+                    col = lerp3(col, [0.58, 0.40, 0.26], (rust_noise - 0.56) * 1.4);
+                } else {
+                    // Rivetti agli angoli dei pannelli
+                    let rx = (px - 0.12).abs().min((px - 0.88).abs());
+                    let ry = (py - 0.12).abs().min((py - 0.88).abs());
+                    if rx * rx + ry * ry < 0.0012 {
+                        col = [0.42, 0.46, 0.50];
+                    }
+                }
+                [col[0] + n_fine + n_med * 0.4, col[1] + n_fine + n_med * 0.4, col[2] + n_fine + n_med * 0.4]
+            } else if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX (DESTRA): PIASTRE CORAZZATE AZZURRO AVIO + FERITOIE ---
+                let lu = ((u - 0.25) / 0.25).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.34, 0.56, 0.75], [0.22, 0.40, 0.57], lv * 0.8);
+
+                let px = (lu * 2.0).fract();
+                let py = (lv * 4.0).fract();
+                if px < 0.035 || py < 0.030 {
+                    col = [0.12, 0.20, 0.28];
+                } else if (px < 0.07 || py < 0.06) && rust_noise > 0.62 {
+                    col = lerp3(col, [0.76, 0.82, 0.88], 0.45);
+                }
+                // Feritoie diagonali scure nella fascia centrale
+                if lu > 0.25 && lu < 0.75 && lv > 0.32 && lv < 0.68 {
+                    let diag = (lu * 3.0 + lv * 10.0).fract();
+                    if diag < 0.28 {
+                        col = [0.10, 0.15, 0.20];
+                    }
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.25 {
+                // --- ALTO-DX (SOPRA): GRANDE OCCHIO OVALE ESPRESSIVO DI GALATTO ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.25).clamp(0.0, 1.0);
+                let ex = (lu - 0.5) * 2.0; // [-1..1]
+                let ey = (lv - 0.5) * 2.0; // [-1..1] (-1 in alto, +1 in basso)
+
+                let mut col = [0.80 + n_fine, 0.83 + n_fine, 0.85 + n_fine];
+                let d_outer = (ex / 0.86).powi(2) + (ey / 0.90).powi(2);
+                let d_inner = (ex / 0.70).powi(2) + (ey / 0.78).powi(2);
+
+                if d_outer <= 1.0 {
+                    if d_inner > 1.0 {
+                        // Cornice ovale metallica scura attorno all'occhio
+                        let rim_grad = (1.0 - ey * 0.25).clamp(0.6, 1.1);
+                        col = [0.24 * rim_grad, 0.28 * rim_grad, 0.33 * rim_grad];
+                        if d_outer > 0.90 || d_inner < 1.07 {
+                            col = [0.10, 0.12, 0.15];
+                        }
+                    } else {
+                        // Interno occhio: sclera bianco-crema con leggera ombra ai bordi
+                        let shade = 1.0 - d_inner * 0.10;
+                        col = [0.96 * shade, 0.96 * shade, 0.93 * shade];
+
+                        // Iride azzurro-acciaio + pupilla nera + punto luce bianco brillante
+                        let ix = (ex - 0.04) / 0.44;
+                        let iy = (ey - 0.10) / 0.46;
+                        let di = (ix * ix + iy * iy).sqrt();
+                        if di < 1.0 {
+                            if di < 0.56 {
+                                col = [0.08, 0.10, 0.13]; // pupilla
+                            } else if di < 0.88 {
+                                let t = (di - 0.56) / 0.32;
+                                col = lerp3([0.24, 0.48, 0.68], [0.14, 0.30, 0.45], t);
+                            } else {
+                                col = [0.10, 0.14, 0.18]; // anello limbale
+                            }
+                            // Riflesso bianco principale e secondario
+                            let s1 = ((ex + 0.10).powi(2) + (ey + 0.04).powi(2)).sqrt();
+                            let s2 = ((ex - 0.16).powi(2) + (ey - 0.22).powi(2)).sqrt();
+                            if s1 < 0.11 || s2 < 0.05 {
+                                col = [1.0, 1.0, 1.0];
+                            }
+                        }
+
+                        // Palpebra superiore semi-abbassata simpatica
+                        let lid_y = -0.34 + 0.14 * (ex * ex);
+                        if ey < lid_y {
+                            col = lerp3([0.76, 0.80, 0.84], [0.58, 0.63, 0.68], ((lid_y - ey) * 1.4).clamp(0.0, 1.0));
+                        } else if ey < lid_y + 0.06 {
+                            // Linea scura del bordo palpebra
+                            col = [0.12, 0.15, 0.18];
+                        } else if ey < lid_y + 0.14 {
+                            // Ombra morbida sotto la palpebra
+                            col = [col[0] * 0.84, col[1] * 0.84, col[2] * 0.86];
+                        }
+                    }
+                }
+                col
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX (SOTTO): PIASTRA FRONTALE BUSTO CON GRANDE SORRISO ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.25) / 0.25).clamp(0.0, 1.0);
+                let mx = (lu - 0.5) * 2.0; // [-1..1]
+                let my = (lv - 0.5) * 2.0; // [-1..1] (-1 alto, +1 basso)
+
+                let mut col = lerp3([0.85, 0.88, 0.90], [0.70, 0.74, 0.78], lv * 0.75);
+
+                // Cornice metallica piastra frontale + linee di pannello verticali
+                if lu < 0.035 || lu > 0.965 || lv < 0.035 || lv > 0.965 {
+                    col = [0.24, 0.28, 0.32];
+                } else if (my - 0.08).abs() < 0.015 && mx.abs() > 0.64 {
+                    col = [0.28, 0.32, 0.36];
+                } else if (mx.abs() - 0.78).abs() < 0.014 {
+                    col = [0.30, 0.34, 0.38];
+                }
+
+                // 4 bulloni/rivetti agli angoli della faccia
+                for &(bx, by) in &[(-0.84, -0.82), (0.84, -0.82), (-0.84, 0.82), (0.84, 0.82)] {
+                    let db = ((mx - bx).powi(2) + (my - by).powi(2)).sqrt();
+                    if db < 0.055 {
+                        col = if db < 0.032 { [0.56, 0.60, 0.64] } else { [0.20, 0.24, 0.28] };
+                    }
+                }
+
+                // Placca trapezoidale azzurra in basso sul mento (come nella foto!)
+                if my > 0.56 && mx.abs() < 0.26 + (my - 0.56) * 0.25 {
+                    col = lerp3([0.34, 0.56, 0.75], [0.22, 0.42, 0.60], ((my - 0.56) / 0.44).clamp(0.0, 1.0));
+                    if (my - 0.56).abs() < 0.025 || (mx.abs() - (0.26 + (my - 0.56) * 0.25)).abs() < 0.025 {
+                        col = [0.14, 0.22, 0.30];
+                    }
+                }
+
+                // Grande bocca sorridente aperta a mezzaluna!
+                let half_w = 0.64_f32;
+                if mx.abs() <= half_w + 0.06 {
+                    let nx = (mx / half_w).clamp(-1.0, 1.0);
+                    let arch = (1.0 - nx * nx).max(0.0);
+                    let y_top = -0.34 + 0.22 * arch.powf(0.85);
+                    let y_bot = -0.34 + 0.76 * arch.powf(0.75);
+
+                    if mx.abs() <= half_w && my >= y_top && my <= y_bot {
+                        let teeth_h = 0.16 * arch.powf(0.5);
+                        if my < y_top + 0.032 || my > y_bot - 0.032 {
+                            col = [0.10, 0.12, 0.15]; // contorno labbro
+                        } else if my < y_top + teeth_h {
+                            // Arcata dentale superiore bianca luminosa
+                            col = [0.97, 0.97, 0.94];
+                        } else if my > y_bot - 0.13 * arch {
+                            // Lingua / parte bassa morbida
+                            col = [0.34, 0.38, 0.42];
+                        } else {
+                            // Interno bocca scuro
+                            col = [0.13, 0.15, 0.19];
+                        }
+                    } else if mx.abs() <= half_w + 0.055 {
+                        // Fossette / spigoli del sorriso
+                        let d_l = ((mx + half_w).powi(2) + (my + 0.34).powi(2)).sqrt();
+                        let d_r = ((mx - half_w).powi(2) + (my + 0.34).powi(2)).sqrt();
+                        if d_l < 0.05 || d_r < 0.05 {
+                            col = [0.16, 0.19, 0.23];
+                        }
+                    }
+                }
+
+                [col[0] + n_fine * 0.7, col[1] + n_fine * 0.7, col[2] + n_fine * 0.7]
+            } else if u < 0.25 && v >= 0.5 {
+                // --- BASSO-SX (SINISTRA): LUCI & CAPPUCCI AMBRA-ORO LUMINOSI ---
+                let lu = (u / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let edge = lu < 0.09 || lu > 0.91 || lv < 0.07 || lv > 0.93;
+                if edge {
+                    [0.24 + n_fine, 0.26 + n_fine, 0.30 + n_fine]
+                } else {
+                    let cx = (lu - 0.5).abs() * 2.0;
+                    let cy = (lv - 0.5).abs() * 2.0;
+                    let d = (cx * cx * 0.6 + cy * cy * 0.4).sqrt().clamp(0.0, 1.0);
+                    let mut c = lerp3([1.00, 0.96, 0.72], [1.00, 0.66, 0.14], d);
+                    // Sottili tacche di segmentazione del pannello luminoso
+                    if (lv * 10.0).fract() < 0.08 {
+                        c = [c[0] * 0.82, c[1] * 0.76, c[2] * 0.70];
+                    }
+                    c
+                }
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX (DESTRA): GRIGLIE DI VENTILAZIONE A LAMELLE SCURE ---
+                let lu = ((u - 0.25) / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let slat = (lv * 14.0).fract();
+                let col = if lu < 0.10 || lu > 0.90 || lv < 0.08 || lv > 0.92 {
+                    [0.36, 0.40, 0.45]
+                } else if slat < 0.48 {
+                    [0.10, 0.12, 0.15]
+                } else {
+                    [0.32, 0.36, 0.40]
+                };
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.75 {
+                // --- BASSO-DX (SOPRA): BATTISTRADA SCURO DEI CINGOLI ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.25).clamp(0.0, 1.0);
+                let lug = (lu * 18.0).fract();
+                let mut col = if lug < 0.32 {
+                    [0.10, 0.11, 0.13]
+                } else {
+                    [0.24, 0.26, 0.29]
+                };
+                if lv < 0.14 || lv > 0.86 {
+                    col = [0.16, 0.18, 0.21];
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else {
+                // --- BASSO-DX (SOTTO): METALLO SCURO SPAZZOLATO (ASSALI, SPALLE, CAVI) ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.75) / 0.25).clamp(0.0, 1.0);
+                let brush = (value_noise(lu * 110.0, lv * 20.0) - 0.5) * 0.045;
+                let mut col = lerp3([0.22, 0.25, 0.29], [0.38, 0.42, 0.47], 1.0 - lv * 0.7);
+                if (lv * 10.0).fract() < 0.12 {
+                    col = [0.12, 0.14, 0.17];
+                }
+                [col[0] + brush, col[1] + brush, col[2] + brush]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `daryl_atlas.png` (1024x1024) per il personaggio esploratore **Daryl**
+/// ispirato a `immagini/daryl/Daryl.jpeg`:
+/// - Alto-SX: testa & volto (pelle ambrata, occhi marroni espressivi, sopracciglia, gemma fronte, sorriso, tempie rasate)
+/// - Alto-DX (sinistra): dreadlocks intrecciati scuri | (destra): metallo argento (spallacci, anelli, fibbia, ginocchiere)
+/// - Basso-SX (sinistra): giacca bianco-crema con zip centrale | (destra): mantello crema + bordo azzurro-stellato
+/// - Basso-DX (sinistra): pantaloni grigio-ardesia | (destra): cuoio marrone (cintura, borselli, fondina, stivali)
+fn generate_daryl_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 160.0, v * 160.0) - 0.5) * 0.028;
+            let n_med = (value_noise(u * 40.0, v * 40.0) - 0.5) * 0.045;
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: TESTA & VOLTO DI DARYL (lu=0.5 e' esattamente +Z fronte!) ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let fx = (lu - 0.5) * 2.0; // [-1..1], fronte visibile in [-0.36..+0.36]
+
+                // Base pelle calda ambrata
+                let mut col = lerp3([0.82, 0.58, 0.42], [0.70, 0.47, 0.33], (lv - 0.35).abs() * 0.65);
+
+                // Calotta capelli scuri in alto e sul retro + sfumatura tempie
+                let hairline_v = 0.25 + 0.08 * (fx * 2.2).powi(2).min(1.0);
+                let in_hair = lv < hairline_v || fx.abs() > 0.44;
+                if in_hair {
+                    let braid = ((lu * 38.0).sin() * 0.5 + 0.5) * 0.06;
+                    col = [0.15 + braid, 0.11 + braid * 0.8, 0.09 + braid * 0.7];
+                    // Due righe rasate stilose sulla tempia destra (fx in 0.38..0.52)
+                    if fx > 0.36 && fx < 0.54 && ((lv - 0.42).abs() < 0.018 || (lv - 0.48).abs() < 0.018) {
+                        col = [0.58, 0.40, 0.28];
+                    }
+                } else {
+                    // Morbido rossore caldo sulle guance
+                    for &cx in &[-0.14_f32, 0.14_f32] {
+                        let d_cheek = (((fx - cx) / 0.09).powi(2) + ((lv - 0.64) / 0.06).powi(2)).sqrt();
+                        if d_cheek < 1.0 {
+                            col = lerp3(col, [0.85, 0.48, 0.36], (1.0 - d_cheek) * 0.28);
+                        }
+                    }
+
+                    // Gemma romboidale d'argento al centro fronte (fx=0, lv=0.33)
+                    let d_gem = (fx / 0.032).abs() + ((lv - 0.33) / 0.055).abs();
+                    if d_gem < 1.0 {
+                        col = if d_gem < 0.65 { [0.82, 0.87, 0.92] } else { [0.22, 0.25, 0.30] };
+                    }
+
+                    // Sopracciglia folte scure (fx in +/- [0.05..0.19], lv ~ 0.44)
+                    for &sign in &[-1.0_f32, 1.0_f32] {
+                        let bx = fx - sign * 0.12;
+                        let brow_y = 0.44 + 0.022 * ((bx / 0.075).powi(2)) - sign * 0.008 * bx;
+                        if bx.abs() < 0.075 && (lv - brow_y).abs() < 0.022 {
+                            // Piccolo taglio stiloso sul sopracciglio sinistro
+                            if !(sign > 0.0 && (bx - 0.042).abs() < 0.010) {
+                                col = [0.13, 0.09, 0.07];
+                            }
+                        }
+                    }
+
+                    // Grandi occhi marroni caldi espressivi (fx = +/-0.115, lv = 0.545)
+                    for &sign in &[-1.0_f32, 1.0_f32] {
+                        let ex = (fx - sign * 0.115) / 0.056;
+                        let ey = (lv - 0.545) / 0.056;
+                        let de = (ex * ex + ey * ey).sqrt();
+                        if de < 1.08 {
+                            if de > 0.92 && ey < 0.35 {
+                                col = [0.12, 0.08, 0.07]; // ciglia / contorno superiore
+                            } else if de <= 0.92 {
+                                col = [0.97, 0.96, 0.94]; // sclera bianca
+                                let ix = (ex - sign * 0.04) / 0.68;
+                                let iy = (ey - 0.04) / 0.72;
+                                let di = (ix * ix + iy * iy).sqrt();
+                                if di < 1.0 {
+                                    if di < 0.50 {
+                                        col = [0.08, 0.06, 0.06]; // pupilla
+                                    } else {
+                                        col = lerp3([0.36, 0.21, 0.12], [0.20, 0.11, 0.06], (di - 0.50) / 0.50);
+                                    }
+                                    // Doppio riflesso bianco
+                                    let s1 = ((ex + 0.22).powi(2) + (ey + 0.22).powi(2)).sqrt();
+                                    let s2 = ((ex - 0.24).powi(2) + (ey - 0.24).powi(2)).sqrt();
+                                    if s1 < 0.22 || s2 < 0.10 {
+                                        col = [1.0, 1.0, 1.0];
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Nasino morbido leggermente ombreggiato
+                    let dn = ((fx / 0.036).powi(2) + ((lv - 0.625) / 0.022).powi(2)).sqrt();
+                    if dn < 1.0 {
+                        col = lerp3(col, [0.58, 0.36, 0.24], (1.0 - dn) * 0.32);
+                    }
+
+                    // Sorriso morbido e sicuro
+                    if fx.abs() < 0.105 {
+                        let nx = fx / 0.105;
+                        let smile_y = 0.715 - 0.026 * (nx * nx);
+                        if (lv - smile_y).abs() < 0.0085 {
+                            col = [0.30, 0.17, 0.12];
+                        }
+                    }
+                }
+                [col[0] + n_fine * 0.5, col[1] + n_fine * 0.5, col[2] + n_fine * 0.5]
+            } else if u < 0.75 && v < 0.5 {
+                // --- ALTO-DX (SINISTRA): DREADLOCKS INTRECCIATI SCURI ---
+                let lu = ((u - 0.50) / 0.25).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let twist = ((lu * 8.0 + lv * 24.0).sin() * 0.5 + 0.5) * 0.08;
+                [0.14 + twist + n_fine, 0.10 + twist * 0.8 + n_fine, 0.08 + twist * 0.7 + n_fine]
+            } else if u >= 0.75 && v < 0.5 {
+                // --- ALTO-DX (DESTRA): METALLO ARGENTO SATINATO (SPALLACCI, FIBBIA, ANELLI) ---
+                let lu = ((u - 0.75) / 0.25).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.78, 0.82, 0.86], [0.52, 0.56, 0.62], lv * 0.75);
+                let px = (lu * 3.0).fract();
+                let py = (lv * 4.0).fract();
+                if px < 0.04 || py < 0.035 {
+                    col = [0.22, 0.25, 0.29];
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u < 0.25 && v >= 0.5 {
+                // --- BASSO-SX (SINISTRA): GIACCA SPAZIALE BIANCO-CREMA CON ZIP CENTRALE ---
+                let lu = (u / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.88, 0.86, 0.80], [0.74, 0.72, 0.66], lv * 0.65);
+
+                // Zip metallica centrale verticale (lu ~ 0.5)
+                if (lu - 0.5).abs() < 0.045 {
+                    let teeth = ((lv * 46.0).sin() * 0.5 + 0.5) > 0.5;
+                    col = if teeth { [0.56, 0.59, 0.63] } else { [0.28, 0.30, 0.34] };
+                } else if (lu - 0.5).abs() < 0.065 {
+                    col = [0.48, 0.46, 0.42];
+                }
+                // Cuciture e taschini inclinati sul petto
+                let seam_y = 0.32 + (lu - 0.5).abs() * 0.22;
+                if (lv - seam_y).abs() < 0.015 && (lu - 0.5).abs() > 0.14 && (lu - 0.5).abs() < 0.38 {
+                    col = [0.42, 0.40, 0.36];
+                }
+                if (lv - 0.72).abs() < 0.016 && (lu - 0.5).abs() > 0.18 {
+                    col = [0.46, 0.44, 0.40];
+                }
+                [col[0] + n_fine + n_med * 0.4, col[1] + n_fine + n_med * 0.4, col[2] + n_fine + n_med * 0.4]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX (DESTRA): MANTELLO CREMA CON SFUMATURA STELLATA ---
+                let lu = ((u - 0.25) / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.84, 0.82, 0.76], [0.42, 0.48, 0.58], (lv * 0.85).powf(1.6));
+                if lu < 0.05 || lu > 0.95 || lv > 0.94 {
+                    col = [0.34, 0.36, 0.40];
+                }
+                // Micro stelline delicate nella parte bassa del mantello
+                let star = hash2d((lu * 90.0) as i32, (lv * 90.0) as i32);
+                if lv > 0.55 && star > 0.992 {
+                    col = [0.95, 0.97, 1.0];
+                }
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u < 0.75 && v >= 0.5 {
+                // --- BASSO-DX (SINISTRA): PANTALONI GRIGIO-ARDESIA ---
+                let lu = ((u - 0.50) / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.38, 0.43, 0.49], [0.26, 0.30, 0.36], lv * 0.7);
+                if (lu - 0.5).abs() < 0.025 || (lv - 0.5).abs() < 0.015 {
+                    col = [0.18, 0.21, 0.25];
+                }
+                [col[0] + n_fine + n_med * 0.4, col[1] + n_fine + n_med * 0.4, col[2] + n_fine + n_med * 0.4]
+            } else {
+                // --- BASSO-DX (DESTRA): CUOIO MARRONE (CINTURA, BORSELLI, FONDINA, STIVALI) ---
+                let lu = ((u - 0.75) / 0.25).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.48, 0.35, 0.24], [0.30, 0.21, 0.14], lv * 0.75);
+                let px = (lu * 3.0).fract();
+                let py = (lv * 5.0).fract();
+                if px < 0.03 || py < 0.03 {
+                    col = [0.18, 0.12, 0.08];
+                }
+                [col[0] + n_fine + n_med * 0.5, col[1] + n_fine + n_med * 0.5, col[2] + n_fine + n_med * 0.5]
+            };
+
+            img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));
+        }
+    }
+
+    img
+}
+
+/// Genera `pachul_atlas.png` (1024x1024) per la creatura aliena **Pachul**
+/// ispirata a `immagini/pachul/Pachul.jpeg`:
+/// - Alto-SX: corpo nero-antracite vellutato lucido con riflessi blu-viola e micro-stelline cosmiche
+/// - Alto-DX: grande X bianca luminosa con morbido bagliore perla/azzurro
+/// - Basso-SX: antennine nero-viola lucido con riflesso morbido sulle palline
+/// - Basso-DX: zampette palmate e occhietti lucidi scuri
+fn generate_pachul_atlas(size: u32) -> RgbaImage {
+    let mut img = ImageBuffer::new(size, size);
+    let s = size as f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s;
+            let v = (y as f32 + 0.5) / s;
+            let n_fine = (value_noise(u * 140.0, v * 140.0) - 0.5) * 0.020;
+            let n_soft = value_noise(u * 18.0, v * 18.0);
+
+            let rgb = if u < 0.5 && v < 0.5 {
+                // --- ALTO-SX: CORPO COSMICO NERO-ANTRACITE LUCIDO CON STELLINE ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                // Sfumatura morbida antracite-viola scuro in alto -> blu-nero vellutato sul fondo
+                let mut col = lerp3([0.22, 0.22, 0.28], [0.10, 0.11, 0.16], lv * 0.85);
+                let sheen = (n_soft - 0.5) * 0.05;
+                col = [col[0] + sheen, col[1] + sheen, col[2] + sheen * 1.4];
+
+                // Leggero alone bianco-azzurro morbido proprio dietro la X frontale (lu ~ 0.5, lv ~ 0.45..0.68)
+                let dx_glow = (lu - 0.5) / 0.16;
+                let dy_glow = (lv - 0.54) / 0.18;
+                let dg = (dx_glow * dx_glow + dy_glow * dy_glow).sqrt();
+                if dg < 1.0 {
+                    let g = (1.0 - dg).powf(2.0) * 0.16;
+                    col = [col[0] + g * 0.7, col[1] + g * 0.85, col[2] + g];
+                }
+
+                // Micro-stelline cosmiche delicate sparse sul corpo (come in Pachul.jpeg!)
+                let star_hash = |a: i32, b: i32| -> f32 {
+                    let mut h = (a as u32)
+                        .wrapping_mul(374_761_393)
+                        .wrapping_add((b as u32).wrapping_mul(668_265_263));
+                    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+                    h ^= h >> 16;
+                    (h as f32) / (u32::MAX as f32)
+                };
+                let gx = lu * 24.0;
+                let gy = lv * 24.0;
+                let ix = gx.floor() as i32;
+                let iy = gy.floor() as i32;
+                let cell_h = star_hash(ix, iy);
+                if cell_h > 0.78 {
+                    let cx = 0.24 + star_hash(ix + 17, iy - 31) * 0.52;
+                    let cy = 0.24 + star_hash(ix - 23, iy + 41) * 0.52;
+                    let fx = gx.fract() - cx;
+                    let fy = gy.fract() - cy;
+                    let d = (fx * fx + fy * fy).sqrt();
+                    let r = 0.10 + ((cell_h - 0.78) / 0.22) * 0.11;
+                    if d < r {
+                        let k = (1.0 - d / r).powf(1.8);
+                        let star_col = if cell_h > 0.93 {
+                            [1.00, 0.99, 1.00]
+                        } else {
+                            [0.72, 0.84, 1.00]
+                        };
+                        col = lerp3(col, star_col, (k * 0.95).clamp(0.0, 1.0));
+                    }
+                }
+
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
+            } else if u >= 0.5 && v < 0.5 {
+                // --- ALTO-DX: GRANDE X BIANCA LUMINOSA ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = (v / 0.5).clamp(0.0, 1.0);
+                let edge = (lu - 0.5).abs().max((lv - 0.5).abs()) * 2.0;
+                let glow = lerp3([1.00, 1.00, 1.00], [0.76, 0.86, 0.98], (edge * edge).clamp(0.0, 1.0));
+                [glow[0] + n_fine * 0.3, glow[1] + n_fine * 0.3, glow[2] + n_fine * 0.3]
+            } else if u < 0.5 && v >= 0.5 {
+                // --- BASSO-SX: ANTENNINE LUCIDE NERO-VIOLA ---
+                let lu = (u / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let spec = (1.0 - ((lu - 0.35).abs() * 2.6).clamp(0.0, 1.0)).powf(2.5) * 0.22;
+                let base = lerp3([0.24, 0.23, 0.31], [0.12, 0.13, 0.18], lv * 0.7);
+                [base[0] + spec + n_fine, base[1] + spec + n_fine, base[2] + spec * 1.15 + n_fine]
+            } else {
+                // --- BASSO-DX: ZAMPETTE PALMATE & OCCHIETTI LUCIDI ---
+                let lu = ((u - 0.5) / 0.5).clamp(0.0, 1.0);
+                let lv = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
+                let mut col = lerp3([0.16, 0.17, 0.23], [0.08, 0.09, 0.13], lv * 0.85);
+                // Morbido riflesso radiale azzurro-viola senza bordi netti (effetto gelatinoso lucido)
+                let dx = (lu - 0.44) / 0.32;
+                let dy = (lv - 0.28) / 0.26;
+                let spec = (-(dx * dx + dy * dy)).exp() * 0.34;
+                col = lerp3(col, [0.38, 0.42, 0.56], spec);
+                [col[0] + n_fine, col[1] + n_fine, col[2] + n_fine]
             };
 
             img.put_pixel(x, y, to_rgba(rgb[0], rgb[1], rgb[2]));

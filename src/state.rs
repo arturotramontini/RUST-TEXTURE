@@ -31,6 +31,9 @@ pub enum MeshKind {
     AlienProbeMH,
     AlienCruiser,
     AlienCruiserMH,
+    Galatto,
+    Daryl,
+    Pachul,
     Amanita,
     Character,
     Cube,
@@ -39,7 +42,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [MeshKind; 22] = [
+    pub const ALL: [MeshKind; 25] = [
         MeshKind::LaserTube,
         MeshKind::GasPipe,
         MeshKind::Beam2m,
@@ -57,6 +60,9 @@ impl MeshKind {
         MeshKind::AlienProbeMH,
         MeshKind::AlienCruiser,
         MeshKind::AlienCruiserMH,
+        MeshKind::Galatto,
+        MeshKind::Daryl,
+        MeshKind::Pachul,
         MeshKind::Amanita,
         MeshKind::Character,
         MeshKind::Cube,
@@ -103,6 +109,9 @@ impl MeshKind {
             MeshKind::AlienProbeMH => "Sonda Aliena MH (dettaglio medio-alto)",
             MeshKind::AlienCruiser => "Corazzato Alieno (stilizzato simmetrico)",
             MeshKind::AlienCruiserMH => "Corazzato Alieno MH (dettaglio medio-alto)",
+            MeshKind::Galatto => "Galatto (robot navetta interstellare)",
+            MeshKind::Daryl => "Daryl (esploratore spaziale)",
+            MeshKind::Pachul => "Pachul (creatura aliena)",
             MeshKind::Amanita => "Fungo Amanita (Atlas 4 parti)",
             MeshKind::Character => "Personaggio Drone (stile RUST-JOYSTICK)",
             MeshKind::Cube => "Cubo 6 facce (Atlas a croce)",
@@ -130,6 +139,9 @@ impl MeshKind {
             MeshKind::AlienProbeMH => "sonda_aliena_MH",
             MeshKind::AlienCruiser => "corazzato_alieno",
             MeshKind::AlienCruiserMH => "corazzato_alieno_MH",
+            MeshKind::Galatto => "galatto",
+            MeshKind::Daryl => "daryl",
+            MeshKind::Pachul => "pachul",
             MeshKind::Amanita => "fungo_amanita",
             MeshKind::Character => "drone_joystick",
             MeshKind::Cube => "cubo_6_facce",
@@ -227,6 +239,9 @@ impl MeshKind {
             MeshKind::AlienProbeMH => TexturePreset::AlienProbeMHAtlas,
             MeshKind::AlienCruiser => TexturePreset::AlienCruiserAtlas,
             MeshKind::AlienCruiserMH => TexturePreset::AlienCruiserMHAtlas,
+            MeshKind::Galatto => TexturePreset::GalattoAtlas,
+            MeshKind::Daryl => TexturePreset::DarylAtlas,
+            MeshKind::Pachul => TexturePreset::PachulAtlas,
             MeshKind::Amanita => TexturePreset::AmanitaAtlas,
             MeshKind::Character => TexturePreset::CharacterAtlas,
             MeshKind::Cube => TexturePreset::CubeAtlas,
@@ -581,6 +596,9 @@ pub enum TexturePreset {
     AlienProbeMHAtlas,
     AlienCruiserAtlas,
     AlienCruiserMHAtlas,
+    GalattoAtlas,
+    DarylAtlas,
+    PachulAtlas,
     AmanitaAtlas,
     CharacterAtlas,
     CubeAtlas,
@@ -590,7 +608,7 @@ pub enum TexturePreset {
 }
 
 impl TexturePreset {
-    pub const BUILTIN: [TexturePreset; 18] = [
+    pub const BUILTIN: [TexturePreset; 21] = [
         TexturePreset::LaserTubeAtlas,
         TexturePreset::GasPipeAtlas,
         TexturePreset::Beam2mAtlas,
@@ -604,6 +622,9 @@ impl TexturePreset {
         TexturePreset::AlienProbeMHAtlas,
         TexturePreset::AlienCruiserAtlas,
         TexturePreset::AlienCruiserMHAtlas,
+        TexturePreset::GalattoAtlas,
+        TexturePreset::DarylAtlas,
+        TexturePreset::PachulAtlas,
         TexturePreset::AmanitaAtlas,
         TexturePreset::CharacterAtlas,
         TexturePreset::CubeAtlas,
@@ -646,6 +667,9 @@ impl TexturePreset {
             TexturePreset::AlienProbeMHAtlas => "alien_probe_mh_atlas.png (Sonda MH 1024px)",
             TexturePreset::AlienCruiserAtlas => "alien_cruiser_atlas.png (Corazzato alieno)",
             TexturePreset::AlienCruiserMHAtlas => "alien_cruiser_mh_atlas.png (Corazzato MH 1024px)",
+            TexturePreset::GalattoAtlas => "galatto_atlas.png (Robot Galatto 1024px)",
+            TexturePreset::DarylAtlas => "daryl_atlas.png (Daryl 1024px)",
+            TexturePreset::PachulAtlas => "pachul_atlas.png (Pachul 1024px)",
             TexturePreset::AmanitaAtlas => "amanita_atlas.png (Fungo 4 parti)",
             TexturePreset::CharacterAtlas => "character_atlas.png (Personaggio)",
             TexturePreset::CubeAtlas => "cube_atlas.png (Cubo 6 facce)",
@@ -690,6 +714,9 @@ impl TexturePreset {
             TexturePreset::AlienProbeMHAtlas => Some("alien_probe_mh_atlas.png"),
             TexturePreset::AlienCruiserAtlas => Some("alien_cruiser_atlas.png"),
             TexturePreset::AlienCruiserMHAtlas => Some("alien_cruiser_mh_atlas.png"),
+            TexturePreset::GalattoAtlas => Some("galatto_atlas.png"),
+            TexturePreset::DarylAtlas => Some("daryl_atlas.png"),
+            TexturePreset::PachulAtlas => Some("pachul_atlas.png"),
             TexturePreset::AmanitaAtlas => Some("amanita_atlas.png"),
             TexturePreset::CharacterAtlas => Some("character_atlas.png"),
             TexturePreset::CubeAtlas => Some("cube_atlas.png"),
